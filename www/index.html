@@ -1,0 +1,3205 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <title>Веселий капітан</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #12658f;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #cutsceneOverlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      background: #061e30;
+      align-items: center;
+      justify-content: center;
+    }
+    #cutsceneVideo {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    #cutsceneSkip {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      z-index: 51;
+      padding: 10px 16px;
+      border: 2px solid #ffd54a;
+      background: rgba(6, 30, 48, 0.88);
+      color: #ffd54a;
+      font-weight: 700;
+      font-size: 14px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="c" aria-label="Гра Веселий капітан"></canvas>
+
+  <div id="cutsceneOverlay" aria-hidden="true">
+    <video id="cutsceneVideo" playsinline controls></video>
+    <button id="cutsceneSkip" type="button">Пропустити ⏭</button>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const INTRO_VIDEO = '';
+      const OUTRO_VIDEO = '';
+
+      const canvas = document.getElementById('c');
+      const g = canvas.getContext('2d');
+      if (!g) return;
+
+      const cutsceneOverlay = document.getElementById('cutsceneOverlay');
+      const cutsceneVideo = document.getElementById('cutsceneVideo');
+      const cutsceneSkip = document.getElementById('cutsceneSkip');
+
+      // =========================================================================
+      // 1. ДОВІДНИКИ: ПАСАЖИРИ, ВЕРФ, ЗУМ, 5 МОРІВ, БОСИ ТА 4 РІЧКОВІ ПЕРЕХОДИ
+      // =========================================================================
+      const PASSENGERS = [
+        ['🧑', 'Мандрівник Тарас'],
+        ['👩', 'Дослідниця Олена'],
+        ['🧓', 'Старий лоцман'],
+        ['👦', 'Юний юнга'],
+        ['👧', 'Маленька мандрівниця'],
+        ['🧔', 'Капітан Остап'],
+        ['🎣', 'Рибалка Микита'],
+        ['🔭', 'Звіздар Богдан']
+      ];
+
+      const CABIN_CAPS = [2, 3, 4, 5, 6, 7, 8];
+      const UPGRADES = [
+        { key: 'cabin', icon: '🚢', name: 'Збільшити корабель (+1 місце в каюті)', max: 6, baseCost: 150, stepCost: 140 },
+        { key: 'bow', icon: '🎯', name: 'Носова гармата (проти гребель і цілей)', max: 5, baseCost: 180, stepCost: 150 },
+        { key: 'bomb', icon: '💣', name: 'Кругові бомби (залп на 360°)', max: 5, baseCost: 190, stepCost: 160 },
+        { key: 'hull', icon: '❤️', name: 'Міцність корпусу (+1 серце)', max: 4, baseCost: 200, stepCost: 170 },
+        { key: 'sails', icon: '⛵', name: 'Швидкість вітрил і штурвала', max: 5, baseCost: 170, stepCost: 140 }
+      ];
+
+      const ZOOM_MODES = [
+        { label: 'Далеко', val: 0.82, tag: '0.82×' },
+        { label: 'Норма', val: 1.0, tag: '1.0×' },
+        { label: 'Близько', val: 1.18, tag: '1.18×' }
+      ];
+
+      const SEAS = [
+        {
+          name: 'Сонячне море',
+          water: '#12658f',
+          shallows: '#3fa9bf',
+          beach: '#f1d68f',
+          land: '#4f9d55',
+          theme: 'palm',
+          pirateChance: 0.0,
+          stormRate: 0.0,
+          foeRate: 0.95,
+          desc: 'Теплі лазурові хвилі та пальмові острови',
+          bossName: 'Капітан Чорна Борода',
+          bossType: 'frigate',
+          bossHp: 5,
+          tempo: 0.27,
+          wave: 'triangle',
+          bassWave: 'sine',
+          melody: [
+            [392, 2], [440, 1], [494, 1], [587, 2], [523, 1], [494, 1],
+            [440, 2], [392, 1], [440, 1], [329, 4],
+            [392, 2], [494, 1], [587, 1], [659, 2], [587, 1], [523, 1],
+            [494, 2], [440, 2], [392, 4]
+          ],
+          bass: [196, 196, 196, 147, 147, 147, 165, 165, 196, 196]
+        },
+        {
+          name: 'Піратське море',
+          water: '#0e6f73',
+          shallows: '#2d9c9e',
+          beach: '#dec283',
+          land: '#5c7c44',
+          theme: 'rock',
+          pirateChance: 0.5,
+          stormRate: 0.45,
+          foeRate: 1.15,
+          desc: 'Скелясті бухти, де нишпорять корсари',
+          bossName: 'Гігантський Кракен',
+          bossType: 'kraken',
+          bossHp: 7,
+          tempo: 0.23,
+          wave: 'triangle',
+          bassWave: 'triangle',
+          melody: [
+            [330, 1], [392, 1], [494, 2], [494, 1], [523, 1], [494, 2],
+            [440, 1], [392, 1], [330, 2], [294, 2], [330, 4],
+            [330, 1], [494, 1], [587, 2], [659, 1], [587, 1], [494, 2],
+            [440, 1], [392, 1], [440, 2], [330, 4]
+          ],
+          bass: [165, 165, 123, 123, 147, 147, 165, 165]
+        },
+        {
+          name: 'Крижане море',
+          water: '#1a7b9c',
+          shallows: '#7bc7de',
+          beach: '#e6f4fa',
+          land: '#9ec9db',
+          theme: 'ice',
+          pirateChance: 0.35,
+          stormRate: 0.75,
+          foeRate: 1.25,
+          desc: 'Дрейфуючі крижини та засніжені береги',
+          bossName: 'Крижаний Левіафан',
+          bossType: 'leviathan',
+          bossHp: 9,
+          tempo: 0.25,
+          wave: 'sine',
+          bassWave: 'sine',
+          melody: [
+            [523, 2], [659, 1], [784, 1], [659, 2], [587, 2],
+            [494, 2], [587, 1], [659, 1], [523, 4],
+            [784, 2], [698, 1], [659, 1], [587, 2], [523, 2],
+            [494, 2], [587, 2], [523, 4]
+          ],
+          bass: [262, 262, 196, 196, 220, 220, 196, 262]
+        },
+        {
+          name: 'Штормове море',
+          water: '#103c63',
+          shallows: '#23688a',
+          beach: '#9ba6b0',
+          land: '#3c4a57',
+          theme: 'storm',
+          pirateChance: 0.45,
+          stormRate: 1.25,
+          foeRate: 1.35,
+          desc: 'Грізні блискавки та високі хвилі',
+          bossName: 'Грозовий Галеон',
+          bossType: 'galleon',
+          bossHp: 11,
+          tempo: 0.20,
+          wave: 'sawtooth',
+          bassWave: 'triangle',
+          melody: [
+            [294, 1], [349, 1], [440, 2], [415, 1], [349, 1], [294, 2],
+            [262, 1], [294, 1], [349, 2], [330, 2], [294, 4],
+            [440, 1], [523, 1], [587, 2], [523, 1], [440, 1], [392, 2],
+            [349, 1], [330, 1], [294, 4]
+          ],
+          bass: [147, 147, 110, 110, 131, 131, 147, 147]
+        },
+        {
+          name: 'Океан Тіней',
+          water: '#261b47',
+          shallows: '#4b3b7d',
+          beach: '#8c839e',
+          land: '#342e47',
+          theme: 'shadow',
+          pirateChance: 0.5,
+          stormRate: 1.15,
+          foeRate: 1.45,
+          desc: 'Таємничі руїни стародавніх мореплавців',
+          bossName: 'Примарний Дредноут',
+          bossType: 'dreadnought',
+          bossHp: 14,
+          tempo: 0.24,
+          wave: 'triangle',
+          bassWave: 'sawtooth',
+          melody: [
+            [220, 2], [262, 1], [247, 1], [220, 2], [196, 2], [175, 2], [196, 2], [220, 4],
+            [294, 2], [330, 1], [311, 1], [294, 2], [262, 2], [247, 2], [220, 2], [220, 4]
+          ],
+          bass: [110, 110, 87, 87, 98, 98, 110, 110]
+        }
+      ];
+
+      const RIVERS = [
+        {
+          name: 'Смарагдова протока',
+          water: '#1b7f9e',
+          shallows: '#5bc3d6',
+          beach: '#e6cf8a',
+          land: '#458f49',
+          tree: 'palm',
+          tempo: 0.25,
+          wave: 'triangle',
+          bassWave: 'sine',
+          melody: [
+            [330, 2], [392, 1], [440, 1], [494, 2], [440, 1], [392, 1],
+            [330, 2], [294, 2], [330, 4],
+            [392, 2], [494, 1], [523, 1], [587, 2], [523, 1], [494, 1],
+            [440, 2], [392, 2], [330, 4]
+          ],
+          bass: [165, 165, 147, 147, 196, 196, 165, 165]
+        },
+        {
+          name: 'Річка Золотих Берегів',
+          water: '#187587',
+          shallows: '#4ab5b8',
+          beach: '#e0be75',
+          land: '#6e8c3a',
+          tree: 'autumn',
+          tempo: 0.24,
+          wave: 'triangle',
+          bassWave: 'sine',
+          melody: [
+            [349, 2], [440, 1], [494, 1], [523, 2], [494, 1], [440, 1],
+            [392, 2], [349, 2], [330, 4],
+            [349, 2], [440, 1], [523, 1], [587, 2], [523, 1], [440, 1],
+            [392, 2], [330, 2], [349, 4]
+          ],
+          bass: [175, 175, 131, 131, 175, 175, 131, 175]
+        },
+        {
+          name: 'Північний каньйон',
+          water: '#1c6d8a',
+          shallows: '#6ec2de',
+          beach: '#dcebf2',
+          land: '#87b5c9',
+          tree: 'ice',
+          tempo: 0.26,
+          wave: 'sine',
+          bassWave: 'sine',
+          melody: [
+            [523, 2], [494, 1], [440, 1], [392, 2], [440, 2], [494, 2], [523, 2], [659, 4],
+            [587, 2], [523, 1], [494, 1], [440, 2], [392, 2], [349, 2], [392, 2], [523, 4]
+          ],
+          bass: [262, 262, 196, 196, 220, 220, 196, 262]
+        },
+        {
+          name: 'Туманне русло',
+          water: '#1c4c6e',
+          shallows: '#487aa1',
+          beach: '#8f99a8',
+          land: '#3d4759',
+          tree: 'shadow',
+          tempo: 0.27,
+          wave: 'triangle',
+          bassWave: 'triangle',
+          melody: [
+            [294, 2], [349, 1], [330, 1], [294, 2], [262, 2], [247, 2], [262, 2], [294, 4],
+            [349, 2], [392, 1], [349, 1], [330, 2], [294, 2], [262, 2], [247, 2], [294, 4]
+          ],
+          bass: [147, 147, 131, 131, 110, 110, 147, 147]
+        }
+      ];
+
+      const BOSS_MUSIC = {
+        tempo: 0.19,
+        wave: 'sawtooth',
+        bassWave: 'triangle',
+        melody: [
+          [220, 1], [220, 1], [262, 1], [247, 1], [220, 2], [196, 2],
+          [247, 1], [247, 1], [294, 1], [262, 1], [247, 2], [220, 2],
+          [330, 1], [311, 1], [294, 1], [262, 1], [247, 2], [196, 2],
+          [220, 2], [165, 2], [220, 4]
+        ],
+        bass: [110, 110, 98, 98, 123, 123, 110, 110]
+      };
+
+      const CELL = 520;
+      const LAST = SEAS.length;
+      const SAVE_KEY = 'veselyi_kapitan_save_v2';
+      const TOP_KEY = 'veselyi_kapitan_top_v1';
+      const RIVER_LENGTH = 5400;
+      const DEFAULT_PORT = { x: 0, y: -650 };
+
+      // =========================================================================
+      // 2. БЕЗПЕЧНЕ СХОВИЩЕ В ПАМ'ЯТІ / LOCALSTORAGE
+      // =========================================================================
+      const memStore = {};
+      function readStore(key) {
+        try {
+          const raw = window.localStorage.getItem(key);
+          return raw ? JSON.parse(raw) : null;
+        } catch (e) {
+          return Object.prototype.hasOwnProperty.call(memStore, key) ? memStore[key] : null;
+        }
+      }
+      function writeStore(key, val) {
+        memStore[key] = val;
+        try {
+          window.localStorage.setItem(key, JSON.stringify(val));
+        } catch (e) {}
+      }
+
+      // =========================================================================
+      // 3. ОГОЛОШЕННЯ СТАНУ ГРИ ТА СТАРТОВОГО МЕНЮ
+      // =========================================================================
+      let ready = false;
+      let screenState = 'menu';
+      let hasExistingSave = false;
+      let cutsceneActive = false;
+
+      let save = {
+        x: 0,
+        y: 0,
+        got: {},
+        level: 1,
+        rescued: 0,
+        aboard: [],
+        mapStats: {},
+        portPos: { x: DEFAULT_PORT.x, y: DEFAULT_PORT.y },
+        bossSpawned: false,
+        bossDefeated: false,
+        score: 0,
+        coins: 0,
+        wood: 0,
+        upg: { cabin: 0, bow: 0, bomb: 0, hull: 0, sails: 0 },
+        mode: 'sea',
+        riverStage: 1,
+        controlMode: 'touch',
+        zoomIdx: 1,
+        over: null,
+        hp: 5
+      };
+
+      let W = window.innerWidth || 800;
+      let H = window.innerHeight || 600;
+      let cameraZoom = 1;
+      let zoomIdx = 1;
+      let finger = null;
+      let movePointerId = null;
+      let wheelPointerId = null;
+      let controlMode = 'touch';
+      let wheelAngle = 0;
+      let wheelLastPtrAng = 0;
+
+      let vx = 0;
+      let vy = 0;
+      let angle = -Math.PI / 2;
+      let msg = '';
+      let msgT = 0;
+      let shipyardOpen = false;
+      let portOfferModal = null;
+      let portReenterLock = false;
+      let time = 0;
+      let last = 0;
+      let saveT = 0;
+      let wake = [];
+
+      let hp = 5;
+      let safe = 0;
+      let foes = [];
+      let balls = [];
+      let playerShots = [];
+      let bowShots = [];
+      let splashes = [];
+      let junk = [];
+      let bolts = [];
+      let spawnT = 6;
+      let junkT = 2;
+      let boltT = 0;
+      let stormWait = 35;
+      let storm = 0;
+
+      let boss = null;
+
+      let trappedPool = null;
+      let escapeProgress = 0;
+      let escapePulse = 0;
+      let poolImmuneKey = '';
+      let poolImmuneT = 0;
+
+      let riverData = null;
+      let riverDams = [];
+      let riverBonus = [];
+      let riverDecor = [];
+      let riverProgress = 0;
+      let riverBumpCd = 0;
+
+      let audio = null;
+      let popup = null;
+      let overAt = 0;
+      let musicOn = true;
+      let bgmTimer = null;
+      let bgmStep = 0;
+      let shotCd = 0;
+      let bowCd = 0;
+
+      const keys = {};
+
+      const loadedSave = readStore(SAVE_KEY);
+      if (loadedSave && typeof loadedSave === 'object' && loadedSave.got) {
+        save = Object.assign(save, loadedSave);
+        hasExistingSave = Boolean(
+          !save.over &&
+            (save.score > 0 ||
+              save.level > 1 ||
+              save.rescued > 0 ||
+              (Array.isArray(save.aboard) && save.aboard.length > 0) ||
+              save.mode === 'river')
+        );
+      }
+      if (save.controlMode === 'wheel' || save.controlMode === 'touch') {
+        controlMode = save.controlMode;
+      }
+      if (typeof save.zoomIdx === 'number' && save.zoomIdx >= 0 && save.zoomIdx < ZOOM_MODES.length) {
+        zoomIdx = save.zoomIdx;
+      }
+
+      let records = [];
+      const loadedRecords = readStore(TOP_KEY);
+      if (Array.isArray(loadedRecords)) {
+        records = loadedRecords;
+      }
+
+      // =========================================================================
+      // ПЛЕЄР ІНТРО / АУТРО
+      // =========================================================================
+      // =========================================================================
+      // ПРОЦЕДУРНІ 2D-КАТСЦЕНИ НА CANVAS (ІНТРО ТА ФІНАЛ БЕЗ ЗОВНІШНІХ MP4)
+      // =========================================================================
+      let cutsceneRaf = 0;
+      let cutsceneDoneCb = null;
+
+      function stopCutscene() {
+        if (cutsceneRaf) {
+          window.cancelAnimationFrame(cutsceneRaf);
+          cutsceneRaf = 0;
+        }
+        cutsceneActive = false;
+        if (cutsceneOverlay) {
+          cutsceneOverlay.style.display = 'none';
+          cutsceneOverlay.setAttribute('aria-hidden', 'true');
+        }
+        if (cutsceneSkip) cutsceneSkip.onclick = null;
+      }
+
+      function drawSideShip(ctx, x, y, tilt, scale, passengersCount, t, isCapsized) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(tilt);
+        ctx.scale(scale, scale);
+
+        // Тінь / піна біля корпусу
+        ctx.fillStyle = 'rgba(255,255,255,0.28)';
+        ctx.beginPath();
+        ctx.ellipse(0, 20, 56, 9, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Щогла та вітрило
+        ctx.strokeStyle = '#4a2c18';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(0, -4);
+        ctx.lineTo(0, -56);
+        ctx.stroke();
+
+        const sailWave = Math.sin(t * 7) * (isCapsized ? 2 : 5);
+        ctx.fillStyle = '#fff9e6';
+        ctx.beginPath();
+        ctx.moveTo(2, -52);
+        ctx.quadraticCurveTo(32 + sailWave, -30, 2, -10);
+        ctx.closePath();
+        ctx.fill();
+
+        // Прапорець
+        ctx.fillStyle = '#ffd54a';
+        ctx.beginPath();
+        ctx.moveTo(0, -56);
+        ctx.lineTo(18, -50 + Math.sin(t * 10) * 3);
+        ctx.lineTo(0, -44);
+        ctx.closePath();
+        ctx.fill();
+
+        // Пасажири в борту (вид збоку)
+        const count = Math.max(1, Math.min(6, passengersCount || 4));
+        for (let i = 0; i < count; i++) {
+          const px = -26 + i * 10.5;
+          const py = -12 + (isCapsized ? Math.sin(t * 14 + i) * 3 : Math.sin(t * 5 + i) * 1.2);
+          ctx.fillStyle = '#ffd54a';
+          ctx.beginPath();
+          ctx.arc(px, py - 6, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = i % 2 === 0 ? '#e63946' : '#5ee0e6';
+          ctx.fillRect(px - 4, py - 2, 8, 8);
+        }
+
+        // Корпус корабля (вид збоку)
+        ctx.fillStyle = '#8a5530';
+        ctx.beginPath();
+        ctx.moveTo(-48, -14);
+        ctx.lineTo(48, -14);
+        ctx.quadraticCurveTo(40, 18, 22, 20);
+        ctx.lineTo(-24, 20);
+        ctx.quadraticCurveTo(-42, 18, -48, -14);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = '#ffd54a';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Капітан біля штурвала
+        ctx.fillStyle = '#2b2022';
+        ctx.fillRect(28, -22, 6, 10);
+        ctx.fillStyle = '#ffd54a';
+        ctx.beginPath();
+        ctx.arc(31, -26, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      function renderCutsceneFrame(kind, p, t) {
+        if (!cutsceneVideo) return;
+        // Використовуємо оверлейний canvas або малюємо прямо на cutsceneOverlay через тимчасовий canvas
+        let csCanvas = document.getElementById('cutsceneCanvas');
+        if (!csCanvas && cutsceneOverlay) {
+          csCanvas = document.createElement('canvas');
+          csCanvas.id = 'cutsceneCanvas';
+          csCanvas.style.width = '100%';
+          csCanvas.style.height = '100%';
+          csCanvas.style.display = 'block';
+          if (cutsceneVideo) cutsceneVideo.style.display = 'none';
+          cutsceneOverlay.insertBefore(csCanvas, cutsceneSkip || null);
+        }
+        if (!csCanvas) return;
+
+        const dpr = window.devicePixelRatio || 1;
+        const cw = cutsceneOverlay.clientWidth || W;
+        const ch = cutsceneOverlay.clientHeight || H;
+        if (csCanvas.width !== Math.floor(cw * dpr) || csCanvas.height !== Math.floor(ch * dpr)) {
+          csCanvas.width = Math.floor(cw * dpr);
+          csCanvas.height = Math.floor(ch * dpr);
+        }
+        const ctx = csCanvas.getContext('2d');
+        if (!ctx) return;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        const isOutro = kind === 'outro';
+        const horizonY = ch * 0.58;
+
+        // Небо
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
+        if (!isOutro && p > 0.25 && p < 0.85) {
+          skyGrad.addColorStop(0, '#16293d');
+          skyGrad.addColorStop(1, '#2b5876');
+        } else {
+          skyGrad.addColorStop(0, '#2980b9');
+          skyGrad.addColorStop(1, '#85d8ce');
+        }
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(0, 0, cw, horizonY + 10);
+
+        // Сонце або блискавка
+        if (isOutro || p < 0.25) {
+          ctx.fillStyle = '#ffd54a';
+          ctx.beginPath();
+          ctx.arc(cw * 0.82, ch * 0.18, 34, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (p > 0.35 && p < 0.72 && Math.sin(t * 22) > 0.86) {
+          ctx.strokeStyle = 'rgba(255, 248, 170, 0.92)';
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(cw * 0.68, 0);
+          ctx.lineTo(cw * 0.63, horizonY * 0.45);
+          ctx.lineTo(cw * 0.7, horizonY * 0.52);
+          ctx.lineTo(cw * 0.64, horizonY);
+          ctx.stroke();
+        }
+
+        // Порт праворуч для фінальної сценки
+        if (isOutro) {
+          const portX = cw * 0.84;
+          ctx.fillStyle = '#e3c57b';
+          ctx.beginPath();
+          ctx.arc(portX + 35, horizonY + 12, 95, Math.PI, 0);
+          ctx.fill();
+          ctx.fillStyle = '#8a5530';
+          ctx.fillRect(portX - 45, horizonY - 6, 75, 16);
+          ctx.fillStyle = '#fff';
+          ctx.fillRect(portX + 24, horizonY - 78, 22, 56);
+          ctx.fillStyle = '#d93829';
+          ctx.fillRect(portX + 24, horizonY - 64, 22, 12);
+          ctx.fillStyle = '#ffd54a';
+          ctx.beginPath();
+          ctx.arc(portX + 35, horizonY - 84, 9, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Море
+        const seaGrad = ctx.createLinearGradient(0, horizonY, 0, ch);
+        seaGrad.addColorStop(0, isOutro ? '#1b88a8' : '#0f4c75');
+        seaGrad.addColorStop(1, '#061e30');
+        ctx.fillStyle = seaGrad;
+        ctx.fillRect(0, horizonY, cw, ch - horizonY);
+
+        // Хвилі
+        ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+        ctx.lineWidth = 2.5;
+        for (let row = 0; row < 5; row++) {
+          const wy = horizonY + 16 + row * 28;
+          ctx.beginPath();
+          for (let x = 0; x <= cw; x += 28) {
+            const amp = isOutro ? 6 : 8 + p * 12;
+            const y = wy + Math.sin(x * 0.03 + t * (isOutro ? 3.5 : 6.5) + row) * amp;
+            if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+        }
+
+        if (!isOutro) {
+          // Інтро: кораблик збоку, шатається і перевертається/падає
+          const wobblePhase = Math.max(0, (p - 0.15) / 0.55);
+          const fallPhase = Math.max(0, (p - 0.65) / 0.35);
+          const shipX = cw * (0.28 + p * 0.22);
+          const shipY = horizonY - 12 + fallPhase * 54 + Math.sin(t * 9) * 5;
+          const tilt =
+            p < 0.2
+              ? Math.sin(t * 4) * 0.06
+              : p < 0.68
+                ? Math.sin(t * 14) * (0.14 + wobblePhase * 0.32)
+                : 0.42 + fallPhase * 1.15;
+
+          drawSideShip(ctx, shipX, shipY, tilt, Math.min(cw, ch) / 520, 4, t, fallPhase > 0.35);
+
+          // Пасажири, що випадають у воду
+          if (fallPhase > 0.15) {
+            for (let i = 0; i < 4; i++) {
+              const fp = Math.max(0, Math.min(1, (fallPhase - i * 0.12) * 1.5));
+              const px = shipX - 30 + i * 18 + fp * 26;
+              const py = shipY - 16 + fp * 46 + Math.abs(Math.sin(fp * Math.PI)) * -18;
+              ctx.fillStyle = '#ffd54a';
+              ctx.beginPath();
+              ctx.arc(px, py, 6, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+
+          ctx.fillStyle = 'rgba(6, 30, 48, 0.78)';
+          ctx.fillRect(16, 16, Math.min(cw - 32, 360), 56);
+          ctx.strokeStyle = '#ffd54a';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(16, 16, Math.min(cw - 32, 360), 56);
+          ctx.font = 'bold 17px system-ui, -apple-system, sans-serif';
+          ctx.fillStyle = '#ffd54a';
+          ctx.textAlign = 'left';
+          ctx.fillText('Інтро: шторм перекидає корабель', 28, 41);
+          ctx.font = '13px system-ui, -apple-system, sans-serif';
+          ctx.fillStyle = '#e2f1f8';
+          ctx.fillText('Пасажири опиняються за бортом — час рятувати!', 28, 61);
+        } else {
+          // Фінал: кораблик збирає людей з моря та висаджує в порту
+          const collectP = Math.min(1, p / 0.62);
+          const dockP = Math.max(0, (p - 0.62) / 0.38);
+          const shipX = cw * (0.18 + collectP * 0.46 + dockP * 0.12);
+          const shipY = horizonY - 14 + Math.sin(t * 4) * 4;
+          const tilt = Math.sin(t * 4) * 0.05;
+
+          const swimmers = [
+            { x: cw * 0.25, y: horizonY + 18, at: 0.12 },
+            { x: cw * 0.38, y: horizonY + 22, at: 0.28 },
+            { x: cw * 0.51, y: horizonY + 16, at: 0.45 },
+            { x: cw * 0.62, y: horizonY + 20, at: 0.58 }
+          ];
+          let onboard = 2;
+          swimmers.forEach((sw) => {
+            if (collectP < sw.at) {
+              ctx.fillStyle = '#ffd54a';
+              ctx.beginPath();
+              ctx.arc(sw.x, sw.y + Math.sin(t * 6) * 3, 6.5, 0, Math.PI * 2);
+              ctx.fill();
+            } else {
+              onboard++;
+            }
+          });
+
+          drawSideShip(ctx, shipX, shipY, tilt, Math.min(cw, ch) / 520, onboard, t, false);
+
+          // Висадка на берег порту
+          if (dockP > 0.1) {
+            for (let i = 0; i < 4; i++) {
+              const lp = Math.max(0, Math.min(1, (dockP - i * 0.14) * 1.6));
+              const lx = shipX + 24 + lp * 64;
+              const ly = shipY - 8 - Math.sin(lp * Math.PI) * 14;
+              ctx.fillStyle = '#7dff9b';
+              ctx.beginPath();
+              ctx.arc(lx, ly, 6, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+
+          ctx.fillStyle = 'rgba(6, 30, 48, 0.78)';
+          ctx.fillRect(16, 16, Math.min(cw - 32, 380), 56);
+          ctx.strokeStyle = '#7dff9b';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(16, 16, Math.min(cw - 32, 380), 56);
+          ctx.font = 'bold 17px system-ui, -apple-system, sans-serif';
+          ctx.fillStyle = '#7dff9b';
+          ctx.textAlign = 'left';
+          ctx.fillText('Фінал: усіх врятовано та висаджено в порту!', 28, 41);
+          ctx.font = '13px system-ui, -apple-system, sans-serif';
+          ctx.fillStyle = '#e2f1f8';
+          ctx.fillText('Експедиція «Веселий капітан» завершена.', 28, 61);
+        }
+      }
+
+      function playCutscene(src, onDone) {
+        if (!cutsceneOverlay) {
+          if (typeof onDone === 'function') onDone();
+          return;
+        }
+        const kind = src === 'outro' ? 'outro' : 'intro';
+        stopCutscene();
+        cutsceneActive = true;
+        cutsceneDoneCb = onDone || null;
+        window.clearTimeout(bgmTimer);
+        cutsceneOverlay.style.display = 'flex';
+        cutsceneOverlay.setAttribute('aria-hidden', 'false');
+
+        const duration = 5200;
+        const startTs = performance.now();
+
+        const finishScene = () => {
+          const cb = cutsceneDoneCb;
+          cutsceneDoneCb = null;
+          stopCutscene();
+          if (typeof cb === 'function') cb();
+        };
+
+        if (cutsceneSkip) cutsceneSkip.onclick = finishScene;
+
+        const step = (now) => {
+          if (!cutsceneActive) return;
+          const elapsed = now - startTs;
+          const p = Math.min(1, elapsed / duration);
+          renderCutsceneFrame(kind, p, elapsed / 1000);
+          if (p >= 1) {
+            finishScene();
+            return;
+          }
+          cutsceneRaf = window.requestAnimationFrame(step);
+        };
+        cutsceneRaf = window.requestAnimationFrame(step);
+      }
+
+      // =========================================================================
+      // 4. ПРОГРЕСІЯ, СТАТИСТИКА КАРТ, ПРОКАЧУВАННЯ ТА ЗУМ
+      // =========================================================================
+      function sea() {
+        return SEAS[(save.level - 1) % SEAS.length];
+      }
+
+      function riverTheme() {
+        return RIVERS[(save.riverStage - 1) % RIVERS.length];
+      }
+
+      function needPassengers(lvl) {
+        const l = lvl || save.level;
+        return l + 2;
+      }
+
+      function ensureMapStat(lvl) {
+        const l = lvl || save.level;
+        if (!save.mapStats || typeof save.mapStats !== 'object') save.mapStats = {};
+        if (!save.mapStats[l]) {
+          save.mapStats[l] = {
+            target: needPassengers(l),
+            picked: 0,
+            delivered: 0
+          };
+        } else {
+          save.mapStats[l].target = needPassengers(l);
+        }
+        return save.mapStats[l];
+      }
+
+      function cabinLevel() {
+        return Math.max(0, Math.min(CABIN_CAPS.length - 1, save.upg.cabin || 0));
+      }
+
+      function cabinCapacity() {
+        return CABIN_CAPS[cabinLevel()];
+      }
+
+      function shipVisualScale() {
+        return 1 + cabinLevel() * 0.06;
+      }
+
+      function targetCameraZoom() {
+        const userBase = ZOOM_MODES[zoomIdx] ? ZOOM_MODES[zoomIdx].val : 1.0;
+        const shipComp = 1 - cabinLevel() * 0.015;
+        return Math.max(0.74, userBase * shipComp);
+      }
+
+      function cycleZoomMode() {
+        zoomIdx = (zoomIdx + 1) % ZOOM_MODES.length;
+        save.zoomIdx = zoomIdx;
+        store();
+        const zm = ZOOM_MODES[zoomIdx];
+        say('🔍 Масштаб: ' + zm.label + ' (' + zm.tag + ')');
+      }
+
+      function bowDamage() {
+        return 1 + Math.floor((save.upg.bow || 0) * 0.7);
+      }
+
+      function bowCooldownMax() {
+        return Math.max(0.28, 0.62 - (save.upg.bow || 0) * 0.065);
+      }
+
+      function bombDamage() {
+        return 1 + Math.floor((save.upg.bomb || 0) * 0.6);
+      }
+
+      function bombCooldownMax() {
+        return Math.max(1.15, 2.2 - (save.upg.bomb || 0) * 0.2);
+      }
+
+      function maxHp() {
+        return (save.level >= 3 ? 6 : 5) + (save.upg.hull || 0);
+      }
+
+      function speed() {
+        return 215 + (save.level - 1) * 14 + (save.upg.sails || 0) * 18;
+      }
+
+      function turnMultiplier() {
+        return 1 + (save.upg.sails || 0) * 0.1;
+      }
+
+      function upgradeCost(u) {
+        const cur = save.upg[u.key] || 0;
+        return u.baseCost + cur * u.stepCost;
+      }
+
+      function rank(n) {
+        if (n >= 12000) return 'Адмірал';
+        if (n >= 7000) return 'Капітан';
+        if (n >= 3200) return 'Боцман';
+        if (n >= 1000) return 'Матрос';
+        return 'Юнга';
+      }
+
+      function currentSeaPhase() {
+        if (save.bossDefeated) return 3;
+        if (boss || save.bossSpawned || save.rescued >= needPassengers()) return 2;
+        return 1;
+      }
+
+      function defaults() {
+        save.level = Math.min(LAST, Math.max(1, save.level || 1));
+        save.rescued = save.rescued || 0;
+        save.score = save.score || 0;
+        save.coins = typeof save.coins === 'number' ? save.coins : save.score;
+        save.wood = save.wood || 0;
+        if (!Array.isArray(save.aboard)) save.aboard = [];
+        if (!save.mapStats || typeof save.mapStats !== 'object') save.mapStats = {};
+        ensureMapStat(save.level);
+        save.bossSpawned = Boolean(save.bossSpawned);
+        save.bossDefeated = Boolean(save.bossDefeated);
+        if (!save.upg || typeof save.upg !== 'object') {
+          save.upg = { cabin: 0, bow: 0, bomb: 0, hull: 0, sails: 0 };
+        }
+        for (const u of UPGRADES) {
+          save.upg[u.key] = Math.max(0, Math.min(u.max, save.upg[u.key] || 0));
+        }
+        if (save.mode !== 'sea' && save.mode !== 'river') save.mode = 'sea';
+        save.riverStage = Math.min(LAST - 1, Math.max(1, save.riverStage || 1));
+        if (!save.got || typeof save.got !== 'object') {
+          save.got = {};
+        }
+        if (!save.portPos || typeof save.portPos.x !== 'number') {
+          save.portPos = { x: DEFAULT_PORT.x, y: DEFAULT_PORT.y };
+        }
+      }
+
+      function store() {
+        if (typeof hp === 'number' && ready) save.hp = hp;
+        save.controlMode = controlMode;
+        save.zoomIdx = zoomIdx;
+        writeStore(SAVE_KEY, save);
+        hasExistingSave = Boolean(
+          !save.over &&
+            (save.score > 0 ||
+              save.level > 1 ||
+              save.rescued > 0 ||
+              (Array.isArray(save.aboard) && save.aboard.length > 0) ||
+              save.mode === 'river')
+        );
+      }
+
+      function resize() {
+        const d = window.devicePixelRatio || 1;
+        W = window.innerWidth || 800;
+        H = window.innerHeight || 600;
+        canvas.width = Math.floor(W * d);
+        canvas.height = Math.floor(H * d);
+        g.setTransform(d, 0, 0, d, 0, 0);
+      }
+      window.addEventListener('resize', resize);
+      resize();
+
+      function rnd(i, j, n) {
+        let h = Math.imul(i, 374761393) ^ Math.imul(j, 668265263) ^ Math.imul(n, 982451653);
+        h = Math.imul(h ^ (h >>> 13), 1274126177);
+        return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+      }
+
+      function island(i, j) {
+        const seedOffset = save.level * 97;
+        const isFirst = i === 0 && j === -1;
+        if ((!i && !j) || (rnd(i, j, 1 + seedOffset) > 0.6 && !isFirst)) return null;
+        const x = isFirst ? -250 : i * CELL + (rnd(i, j, 2 + seedOffset) - 0.5) * 260;
+        const y = isFirst ? -260 : j * CELL + (rnd(i, j, 3 + seedOffset) - 0.5) * 260;
+        const r = 60 + rnd(i, j, 4 + seedOffset) * 50;
+        if (save.portPos && Math.hypot(x - save.portPos.x, y - save.portPos.y) < r + 230) {
+          return null;
+        }
+        return {
+          key: save.level + ':' + i + ',' + j,
+          x,
+          y,
+          r,
+          kind: Math.floor(rnd(i, j, 5 + seedOffset) * PASSENGERS.length),
+          i,
+          j
+        };
+      }
+
+      function around(n) {
+        const ci = Math.round(save.x / CELL);
+        const cj = Math.round(save.y / CELL);
+        const list = [];
+        for (let i = ci - n; i <= ci + n; i++) {
+          for (let j = cj - n; j <= cj + n; j++) {
+            const s = island(i, j);
+            if (s) list.push(s);
+          }
+        }
+        return list;
+      }
+
+      function onIsland(x, y, pad) {
+        const extra = pad || 0;
+        for (const s of around(1)) {
+          if (Math.hypot(x - s.x, y - s.y) < s.r + extra) return true;
+        }
+        return false;
+      }
+
+      function pool(i, j) {
+        const seedOffset = save.level * 53;
+        if (rnd(i, j, 20 + seedOffset) > 0.24) return null;
+        const p = {
+          key: save.level + ':p:' + i + ',' + j,
+          x: (i + 0.5) * CELL,
+          y: (j + 0.5) * CELL,
+          r: 110
+        };
+        if (Math.hypot(p.x, p.y) < 580) return null;
+        if (save.portPos && Math.hypot(p.x - save.portPos.x, p.y - save.portPos.y) < 340) return null;
+        for (let di = -1; di <= 1; di++) {
+          for (let dj = -1; dj <= 1; dj++) {
+            const isl = island(i + di, j + dj);
+            if (isl && Math.hypot(p.x - isl.x, p.y - isl.y) < p.r + isl.r + 45) return null;
+          }
+        }
+        return p;
+      }
+
+      function pools() {
+        const ci = Math.floor(save.x / CELL);
+        const cj = Math.floor(save.y / CELL);
+        const list = [];
+        for (let i = ci - 2; i <= ci + 2; i++) {
+          for (let j = cj - 2; j <= cj + 2; j++) {
+            const p = pool(i, j);
+            if (p) list.push(p);
+          }
+        }
+        return list;
+      }
+
+      function ring() {
+        const a = Math.random() * 6.283;
+        const r = (Math.hypot(W, H) / 2) / cameraZoom + 60;
+        return {
+          x: save.x + Math.cos(a) * r,
+          y: save.y + Math.sin(a) * r,
+          a
+        };
+      }
+
+      // =========================================================================
+      // 5. ФАЗА 2 (БОС МОРЯ) ТА ФАЗА 3 (РІЧКОВИЙ ПЕРЕХІД ІЗ ГРЕБЛЯМИ)
+      // =========================================================================
+      function spawnSeaBoss(announce) {
+        const currentSea = sea();
+        const px = save.portPos ? save.portPos.x : DEFAULT_PORT.x;
+        const py = save.portPos ? save.portPos.y : DEFAULT_PORT.y;
+
+        foes = [];
+        balls = [];
+        bolts = [];
+        storm = 0;
+
+        boss = {
+          name: currentSea.bossName,
+          type: currentSea.bossType,
+          x: px,
+          y: py - 145,
+          homeX: px,
+          homeY: py - 145,
+          angle: Math.PI / 2,
+          hp: currentSea.bossHp,
+          maxHp: currentSea.bossHp,
+          shotT: 2.2,
+          specialT: 5.2,
+          flashT: 0,
+          phase: 0
+        };
+        save.bossSpawned = true;
+        bgmStep = 0;
+        if (announce) {
+          sound.bossRoar();
+          if (navigator.vibrate) navigator.vibrate([100, 60, 140]);
+          say('Фаза 2/3: Переможи ' + boss.name + '!');
+        }
+      }
+
+      function buildRiver(stage) {
+        const mainPts = [];
+        const segs = [];
+        const stepY = 225;
+        const steps = Math.round(RIVER_LENGTH / stepY);
+        const halfWidth = 122;
+
+        for (let k = 0; k <= steps; k++) {
+          const y = -k * stepY;
+          const wave1 = Math.sin(k * 0.34 + stage * 1.6) * 440;
+          const wave2 = Math.sin(k * 0.78 + stage * 2.9) * 175;
+          const envelope = Math.min(1, k / 2.5) * Math.min(1, (steps - k) / 2.5);
+          const x = (wave1 + wave2) * envelope;
+          mainPts.push({ x, y, r: halfWidth });
+        }
+
+        for (let k = 0; k < mainPts.length - 1; k++) {
+          segs.push({
+            ax: mainPts[k].x,
+            ay: mainPts[k].y,
+            bx: mainPts[k + 1].x,
+            by: mainPts[k + 1].y,
+            r: halfWidth,
+            isBranch: false
+          });
+        }
+
+        const branchIndices = [5, 12, 18].filter((idx) => idx < mainPts.length - 2);
+        const bonusList = [];
+        const branchIcons = ['chest', 'heal', 'gem'];
+
+        branchIndices.forEach((idx, bNum) => {
+          const base = mainPts[idx];
+          const next = mainPts[idx + 1];
+          const dirAng = Math.atan2(next.y - base.y, next.x - base.x);
+          const side = (bNum + stage) % 2 === 0 ? 1 : -1;
+          const branchAng = dirAng + side * (Math.PI * 0.45);
+          const branchLen = 380 + (bNum % 2) * 50;
+          const midX = base.x + Math.cos(branchAng) * (branchLen * 0.52);
+          const midY = base.y + Math.sin(branchAng) * (branchLen * 0.52);
+          const endAng = branchAng + side * 0.32;
+          const endX = midX + Math.cos(endAng) * (branchLen * 0.48);
+          const endY = midY + Math.sin(endAng) * (branchLen * 0.48);
+          const brRadius = 94;
+
+          segs.push({ ax: base.x, ay: base.y, bx: midX, by: midY, r: brRadius, isBranch: true });
+          segs.push({ ax: midX, ay: midY, bx: endX, by: endY, r: brRadius, isBranch: true });
+
+          bonusList.push({
+            x: endX,
+            y: endY,
+            kind: branchIcons[bNum % branchIcons.length],
+            taken: false,
+            phase: bNum * 1.4
+          });
+        });
+
+        [8, 15].forEach((idx, i) => {
+          if (mainPts[idx]) {
+            bonusList.push({
+              x: mainPts[idx].x + (i % 2 === 0 ? 32 : -32),
+              y: mainPts[idx].y,
+              kind: 'wood',
+              taken: false,
+              phase: i * 2.1
+            });
+          }
+        });
+
+        const damIndices = stage === 1 ? [9, 17] : [7, 13, 19];
+        const dams = [];
+        const maxDamHp = 3 + Math.min(2, Math.floor(stage / 2));
+        damIndices.forEach((idx, dIdx) => {
+          if (!mainPts[idx] || !mainPts[idx + 1]) return;
+          const p0 = mainPts[idx];
+          const p1 = mainPts[idx + 1];
+          const ang = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+          dams.push({
+            id: dIdx,
+            x: p0.x,
+            y: p0.y,
+            ang,
+            r: halfWidth + 6,
+            hp: maxDamHp,
+            maxHp: maxDamHp,
+            hitFlash: 0,
+            broken: false
+          });
+        });
+
+        const decor = [];
+        for (let k = 0; k < mainPts.length; k++) {
+          const pt = mainPts[k];
+          for (let d = 0; d < 5; d++) {
+            const ox = pt.x + (rnd(k, d, 71 + stage) - 0.5) * 1500;
+            const oy = pt.y + (rnd(k, d, 72 + stage) - 0.5) * 320;
+            if (Math.abs(ox - pt.x) > 195) {
+              decor.push({
+                x: ox,
+                y: oy,
+                size: 10 + rnd(k, d, 73 + stage) * 8,
+                seed: rnd(k, d, 74 + stage)
+              });
+            }
+          }
+        }
+
+        riverData = {
+          stage,
+          mainPts,
+          segs,
+          start: mainPts[0],
+          finish: mainPts[mainPts.length - 1],
+          halfWidth
+        };
+        riverDams = dams;
+        riverBonus = bonusList;
+        riverDecor = decor;
+        riverProgress = 0;
+      }
+
+      function distToSegment(px, py, ax, ay, bx, by) {
+        const dx = bx - ax;
+        const dy = by - ay;
+        const len2 = dx * dx + dy * dy || 1;
+        const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
+        const cx = ax + t * dx;
+        const cy = ay + t * dy;
+        return { dist: Math.hypot(px - cx, py - cy), cx, cy };
+      }
+
+      function closestRiverPoint(px, py) {
+        if (!riverData) return null;
+        let best = null;
+        let bestMargin = Infinity;
+
+        for (let i = 0; i < riverData.segs.length; i++) {
+          const s = riverData.segs[i];
+          const info = distToSegment(px, py, s.ax, s.ay, s.bx, s.by);
+          const margin = info.dist - s.r;
+          if (margin < bestMargin) {
+            bestMargin = margin;
+            best = { dist: info.dist, cx: info.cx, cy: info.cy, r: s.r };
+          }
+        }
+        return best;
+      }
+
+      function startRiverTransition(stage) {
+        save.mode = 'river';
+        save.riverStage = stage;
+        shipyardOpen = false;
+        portOfferModal = null;
+        buildRiver(stage);
+        save.x = riverData.start.x;
+        save.y = riverData.start.y - 25;
+        vx = 0;
+        vy = 0;
+        angle = -Math.PI / 2;
+        wheelAngle = 0;
+        boss = null;
+        foes = [];
+        balls = [];
+        playerShots = [];
+        bowShots = [];
+        bolts = [];
+        junk = [];
+        wake = [];
+        trappedPool = null;
+        escapeProgress = 0;
+        storm = 0;
+        bgmStep = 0;
+        store();
+      }
+
+      // =========================================================================
+      // 6. ГЕОМЕТРІЯ КНОПОК ІГРОВОГО HUD ТА СТАРТОВОГО МЕНЮ
+      // =========================================================================
+      function topHudButtons() {
+        const isRiver = save.mode === 'river';
+        const h = 46;
+        const y = 12;
+        const gap = 6;
+        let right = W - 12;
+
+        const menu = { x: right - 44, y, w: 44, h };
+        right = menu.x - gap;
+
+        const mute = { x: right - 44, y, w: 44, h };
+        right = mute.x - gap;
+
+        const mode = { x: right - 48, y, w: 48, h };
+        right = mode.x - gap;
+
+        const zoom = { x: right - 54, y, w: 54, h };
+        right = zoom.x - gap;
+
+        const shipyard = isRiver ? null : { x: right - 60, y, w: 60, h };
+        const leftLimit = (shipyard ? shipyard.x : zoom.x) - 10;
+
+        return { menu, mute, mode, zoom, shipyard, leftLimit };
+      }
+
+      function fireBtn() {
+        const r = Math.max(28, Math.min(35, Math.min(W, H) * 0.052));
+        return { cx: 16 + r, cy: H - 16 - r, r };
+      }
+      function bowBtn() {
+        const fb = fireBtn();
+        const r = Math.round(fb.r * 0.94);
+        return { cx: fb.cx + fb.r + r + 14, cy: fb.cy + (fb.r - r), r };
+      }
+      function escapeBtn() {
+        const fb = fireBtn();
+        const r = Math.round(fb.r * 0.88);
+        return { cx: fb.cx, cy: fb.cy - fb.r - r - 14, r };
+      }
+      function wheelGeom() {
+        const r = Math.max(58, Math.min(82, Math.min(W, H) * 0.125));
+        return { cx: W - r - 20, cy: H - r - 20, r };
+      }
+
+      function getMenuLayout() {
+        const panelW = Math.min(W - 28, 410);
+        const panelH = hasExistingSave ? 396 : 344;
+        const x = (W - panelW) / 2;
+        const y = Math.max(18, (H - panelH) / 2);
+
+        const ctrlY = y + 124;
+        const ctrlGap = 10;
+        const ctrlW = (panelW - 36 - ctrlGap) / 2;
+
+        const zoomY = y + 196;
+        const zoomGap = 8;
+        const zoomW = (panelW - 36 - zoomGap * 2) / 3;
+
+        const playY = y + 266;
+        const playH = 54;
+
+        const newY = playY + playH + 10;
+        const newH = 42;
+
+        return {
+          x,
+          y,
+          w: panelW,
+          h: panelH,
+          ctrlTouch: { x: x + 18, y: ctrlY, w: ctrlW, h: 46 },
+          ctrlWheel: { x: x + 18 + ctrlW + ctrlGap, y: ctrlY, w: ctrlW, h: 46 },
+          zoomBtns: ZOOM_MODES.map((_, idx) => ({
+            x: x + 18 + idx * (zoomW + zoomGap),
+            y: zoomY,
+            w: zoomW,
+            h: 44
+          })),
+          btnPlay: { x: x + 18, y: playY, w: panelW - 36, h: playH },
+          btnNew: hasExistingSave ? { x: x + 18, y: newY, w: panelW - 36, h: newH } : null
+        };
+      }
+
+      function inRect(x, y, box) {
+        return Boolean(box && x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h);
+      }
+
+      // =========================================================================
+      // 7. АУДІО-РУШІЙ ТА ПРОЦЕДУРНІ МЕЛОДІЇ
+      // =========================================================================
+      function unlock() {
+        try {
+          const isFirst = !audio;
+          if (!audio) {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (Ctx) audio = new Ctx();
+          }
+          if (!audio) return;
+          if (audio.state === 'suspended') {
+            audio.resume().then(() => {
+              if (musicOn && screenState === 'play' && !cutsceneActive) startBgm();
+            });
+          } else if (isFirst && musicOn && screenState === 'play' && !cutsceneActive) {
+            startBgm();
+          }
+        } catch (e) {}
+      }
+
+      function tone(freq, at, len, type, vol) {
+        if (!audio) return;
+        try {
+          const o = audio.createOscillator();
+          const v = audio.createGain();
+          const t = audio.currentTime + at;
+          o.type = type || 'triangle';
+          o.frequency.value = freq;
+          v.gain.setValueAtTime(vol || 0.18, t);
+          v.gain.exponentialRampToValueAtTime(0.001, t + len);
+          o.connect(v);
+          v.connect(audio.destination);
+          o.start(t);
+          o.stop(t + len);
+        } catch (e) {}
+      }
+
+      const sound = {
+        click() { tone(660, 0, 0.08, 'triangle', 0.14); },
+        find() { tone(880, 0, 0.15, 'triangle', 0.16); tone(1320, 0.1, 0.25, 'triangle', 0.16); },
+        hit() { tone(110, 0, 0.35, 'sawtooth', 0.18); },
+        cannon() { tone(150, 0, 0.22, 'sawtooth', 0.2); tone(72, 0.04, 0.32, 'sine', 0.25); },
+        bowShot() { tone(240, 0, 0.14, 'triangle', 0.18); tone(110, 0.02, 0.18, 'sine', 0.2); },
+        bossRoar() { tone(130, 0, 0.28, 'sawtooth', 0.22); tone(98, 0.14, 0.42, 'sawtooth', 0.24); },
+        upgrade() { [440, 554, 659, 880].forEach((f, i) => tone(f, i * 0.07, 0.2, 'triangle', 0.16)); },
+        row() { tone(320 + escapeProgress * 2.4, 0, 0.12, 'triangle', 0.16); },
+        escapeWin() { tone(523, 0, 0.14, 'triangle', 0.18); tone(659, 0.09, 0.16, 'triangle', 0.18); tone(784, 0.18, 0.26, 'triangle', 0.2); },
+        level() { [523, 659, 784, 1047].forEach((f, n) => tone(f, n * 0.13, 0.3, 'triangle', 0.16)); [523, 659, 784, 1047].forEach((f) => tone(f, 0.55, 0.8, 'triangle', 0.1)); },
+        lose() { [392, 330, 262, 196].forEach((f, n) => tone(f, n * 0.2, 0.4, 'triangle', 0.16)); }
+      };
+
+      function playBgmStep() {
+        if (
+          !musicOn ||
+          !audio ||
+          audio.state !== 'running' ||
+          screenState !== 'play' ||
+          cutsceneActive ||
+          shipyardOpen ||
+          portOfferModal ||
+          save.over
+        ) {
+          return;
+        }
+        const track = save.mode === 'river' ? riverTheme() : boss ? BOSS_MUSIC : sea();
+        const melody = track.melody;
+        const bass = track.bass;
+        const stepData = melody[bgmStep % melody.length];
+        const note = stepData[0];
+        const beats = stepData[1];
+        const tempo = save.mode === 'sea' && storm > 0 ? track.tempo * 0.84 : track.tempo;
+        const dur = beats * tempo;
+        const vol = popup ? 0.025 : 0.055;
+
+        tone(note, 0, dur * 0.9, track.wave, vol);
+        tone(note * 1.5, 0.03, dur * 0.45, 'sine', vol * 0.28);
+
+        if (bgmStep % 2 === 0) {
+          const bNote = bass[(bgmStep >> 1) % bass.length];
+          tone(bNote, 0, tempo * 1.6, track.bassWave, vol * 0.72);
+        }
+
+        bgmStep++;
+        bgmTimer = window.setTimeout(playBgmStep, dur * 1000);
+      }
+
+      function startBgm() {
+        window.clearTimeout(bgmTimer);
+        if (!musicOn || !audio || screenState !== 'play' || cutsceneActive) return;
+        bgmTimer = window.setTimeout(playBgmStep, 80);
+      }
+
+      // =========================================================================
+      // 8. КЕРУВАННЯ, СТРІЛЬБА, ВЕСЛУВАННЯ ТА ПОРТОВА ВЕРФ
+      // =========================================================================
+      function say(t) {
+        msg = t;
+        msgT = 2.6;
+      }
+
+      function openMainMenu() {
+        store();
+        screenState = 'menu';
+        shipyardOpen = false;
+        portOfferModal = null;
+        finger = null;
+        movePointerId = null;
+        wheelPointerId = null;
+        vx = 0;
+        vy = 0;
+        window.clearTimeout(bgmTimer);
+      }
+
+      function enterPlayAfterIntro(isFreshRestart) {
+        screenState = 'play';
+        finger = null;
+        movePointerId = null;
+        wheelPointerId = null;
+        vx = 0;
+        vy = 0;
+        cameraZoom = targetCameraZoom();
+        if (musicOn) startBgm();
+        if (isFreshRestart) {
+          say('Фаза 1/3: Врятуй пасажирів та відвези в Порт!');
+        } else if (save.mode === 'river') {
+          say('Річка: пробивай греблі носовою гарматою 🎯');
+        } else if (currentSeaPhase() === 1) {
+          say('Фаза 1/3: Врятуй пасажирів та відвези в Порт!');
+        } else if (currentSeaPhase() === 2) {
+          say('Фаза 2/3: Переможи Вартового моря!');
+        } else {
+          say('Фаза 3/3: Пливи в Порт до річки!');
+        }
+      }
+
+      function startVoyage(forceNew) {
+        if (forceNew || save.over) {
+          restart(true);
+        } else {
+          playCutscene('intro', () => enterPlayAfterIntro(false));
+        }
+      }
+
+      function triggerRowEscape() {
+        if (!trappedPool || save.over || popup || shipyardOpen || portOfferModal || save.mode !== 'sea') return;
+        escapeProgress = Math.min(100, escapeProgress + 24);
+        escapePulse = 1;
+        sound.row();
+        if (navigator.vibrate) navigator.vibrate(35);
+
+        const dx = save.x - trappedPool.x;
+        const dy = save.y - trappedPool.y;
+        const d = Math.hypot(dx, dy) || 1;
+        save.x += (dx / d) * 14;
+        save.y += (dy / d) * 14;
+
+        splashes.push({
+          x: save.x - Math.cos(angle) * 20,
+          y: save.y - Math.sin(angle) * 20,
+          t: 0,
+          maxT: 0.45,
+          type: 'water'
+        });
+
+        if (escapeProgress >= 100) {
+          const outAng = d > 1 ? Math.atan2(dy, dx) : angle;
+          save.x = trappedPool.x + Math.cos(outAng) * (trappedPool.r * 1.45);
+          save.y = trappedPool.y + Math.sin(outAng) * (trappedPool.r * 1.45);
+          vx = Math.cos(outAng) * speed() * 0.9;
+          vy = Math.sin(outAng) * speed() * 0.9;
+          angle = outAng;
+
+          poolImmuneKey = trappedPool.key;
+          poolImmuneT = 3.5;
+          trappedPool = null;
+          escapeProgress = 0;
+          save.score += 50;
+          save.coins += 50;
+          sound.escapeWin();
+          if (navigator.vibrate) navigator.vibrate([60, 40, 100]);
+          say('Вирвалися з виру! +50');
+        }
+      }
+
+      function fireBroadside() {
+        if (save.over || popup || shipyardOpen || portOfferModal || shotCd > 0) return;
+        shotCd = bombCooldownMax();
+        sound.cannon();
+        if (navigator.vibrate) navigator.vibrate(60);
+
+        const count = 10;
+        const dmg = bombDamage();
+        for (let i = 0; i < count; i++) {
+          const a = angle + (i / count) * Math.PI * 2;
+          const dist = 128 + (i % 2) * 32;
+          playerShots.push({
+            sx: save.x + Math.cos(a) * 18,
+            sy: save.y + Math.sin(a) * 18,
+            tx: save.x + Math.cos(a) * dist,
+            ty: save.y + Math.sin(a) * dist,
+            x: save.x,
+            y: save.y,
+            z: 0,
+            t: 0,
+            maxT: 0.68,
+            dmg
+          });
+        }
+        splashes.push({ x: save.x, y: save.y, t: 0, maxT: 0.35, type: 'blast' });
+      }
+
+      function fireBowCannon() {
+        if (save.over || popup || shipyardOpen || portOfferModal || bowCd > 0) return;
+        bowCd = bowCooldownMax();
+        sound.bowShot();
+        if (navigator.vibrate) navigator.vibrate(40);
+
+        const sc = shipVisualScale();
+        const muzzleX = save.x + Math.cos(angle) * (36 * sc);
+        const muzzleY = save.y + Math.sin(angle) * (36 * sc);
+        const shotSpeed = 500 + (save.upg.bow || 0) * 35;
+
+        bowShots.push({
+          x: muzzleX,
+          y: muzzleY,
+          vx: Math.cos(angle) * shotSpeed,
+          vy: Math.sin(angle) * shotSpeed,
+          t: 0,
+          maxT: 0.95,
+          dmg: bowDamage()
+        });
+        splashes.push({ x: muzzleX, y: muzzleY, t: 0, maxT: 0.38, type: 'blast' });
+      }
+
+      function tryBuyUpgrade(idx) {
+        if (save.mode !== 'sea') return false;
+        const u = UPGRADES[idx];
+        if (!u) return false;
+        const cur = save.upg[u.key] || 0;
+        if (cur >= u.max) {
+          say('Вже максимальний рівень!');
+          return false;
+        }
+        const cost = upgradeCost(u);
+        if (save.coins < cost) {
+          say('Не вистачає балів (потрібно ' + cost + ')');
+          sound.hit();
+          return false;
+        }
+        save.coins -= cost;
+        save.upg[u.key] = cur + 1;
+        if (u.key === 'hull') hp = maxHp();
+        sound.upgrade();
+        if (navigator.vibrate) navigator.vibrate([40, 30, 70]);
+        if (u.key === 'cabin') {
+          say('🚢 Корабель збільшено! Місць у каюті: ' + cabinCapacity());
+        } else {
+          say('Покращено: ' + u.name + ' (рів. ' + (cur + 1) + ')');
+        }
+        store();
+        return true;
+      }
+
+      function closePortOfferModal() {
+        const spawnBossAfter = portOfferModal && portOfferModal.spawnBossAfter;
+        portOfferModal = null;
+        startBgm();
+        if (spawnBossAfter && !save.bossSpawned && !save.bossDefeated) {
+          spawnSeaBoss(true);
+          store();
+        }
+      }
+
+      function getPortModalButtons() {
+        const w = Math.min(W - 28, 380);
+        const h = 286;
+        const x = (W - w) / 2;
+        const y = (H - h) / 2;
+        return {
+          x, y, w, h,
+          btn1: { x: x + 16, y: y + 112, w: w - 32, h: 46 },
+          btn2: { x: x + 16, y: y + 168, w: w - 32, h: 46 },
+          btnClose: { x: x + 16, y: y + 226, w: w - 32, h: 42 }
+        };
+      }
+
+      canvas.addEventListener('pointerdown', (e) => {
+        unlock();
+        if (cutsceneActive) return;
+
+        if (screenState === 'menu') {
+          const ml = getMenuLayout();
+          if (inRect(e.clientX, e.clientY, ml.ctrlTouch)) {
+            controlMode = 'touch'; save.controlMode = 'touch'; store(); sound.click(); return;
+          }
+          if (inRect(e.clientX, e.clientY, ml.ctrlWheel)) {
+            controlMode = 'wheel'; save.controlMode = 'wheel'; store(); sound.click(); return;
+          }
+          for (let i = 0; i < ml.zoomBtns.length; i++) {
+            if (inRect(e.clientX, e.clientY, ml.zoomBtns[i])) {
+              zoomIdx = i; save.zoomIdx = i; cameraZoom = targetCameraZoom(); store(); sound.click(); return;
+            }
+          }
+          if (inRect(e.clientX, e.clientY, ml.btnPlay)) { sound.click(); startVoyage(false); return; }
+          if (ml.btnNew && inRect(e.clientX, e.clientY, ml.btnNew)) { sound.click(); startVoyage(true); return; }
+          return;
+        }
+
+        const btns = topHudButtons();
+        const fBtn = fireBtn();
+        const nBtn = bowBtn();
+        const eBtn = escapeBtn();
+
+        if (popup) {
+          if (popup.t > 1) popup = null;
+          return;
+        }
+        if (save.over) {
+          if (performance.now() - overAt > 900) restart(true);
+          return;
+        }
+
+        if (portOfferModal) {
+          const mb = getPortModalButtons();
+          if (inRect(e.clientX, e.clientY, mb.btn1)) { tryBuyUpgrade(0); return; }
+          if (inRect(e.clientX, e.clientY, mb.btn2)) { tryBuyUpgrade(portOfferModal.altIdx); return; }
+          if (inRect(e.clientX, e.clientY, mb.btnClose) || !inRect(e.clientX, e.clientY, mb)) {
+            closePortOfferModal();
+            return;
+          }
+          return;
+        }
+
+        if (shipyardOpen) {
+          if (save.mode !== 'sea') { shipyardOpen = false; return; }
+          const panelW = Math.min(W - 28, 396);
+          const panelX = (W - panelW) / 2;
+          const startY = Math.max(82, H / 2 - 165);
+          const rowH = 50;
+          for (let i = 0; i < UPGRADES.length; i++) {
+            const ry = startY + i * (rowH + 8);
+            if (e.clientX >= panelX && e.clientX <= panelX + panelW && e.clientY >= ry && e.clientY <= ry + rowH) {
+              tryBuyUpgrade(i);
+              return;
+            }
+          }
+          shipyardOpen = false;
+          startBgm();
+          return;
+        }
+
+        if (inRect(e.clientX, e.clientY, btns.menu)) { sound.click(); openMainMenu(); return; }
+        if (btns.shipyard && save.mode === 'sea' && inRect(e.clientX, e.clientY, btns.shipyard)) {
+          shipyardOpen = true; finger = null; movePointerId = null; wheelPointerId = null; return;
+        }
+        if (inRect(e.clientX, e.clientY, btns.zoom)) { sound.click(); cycleZoomMode(); return; }
+        if (inRect(e.clientX, e.clientY, btns.mode)) {
+          controlMode = controlMode === 'touch' ? 'wheel' : 'touch';
+          wheelAngle = 0; finger = null; movePointerId = null; wheelPointerId = null; store();
+          say(controlMode === 'wheel' ? 'Режим: Капітанський штурвал ☸' : 'Режим: Тач-керування 👆');
+          return;
+        }
+        if (inRect(e.clientX, e.clientY, btns.mute)) {
+          musicOn = !musicOn;
+          say(musicOn ? 'Мелодію увімкнено ♪' : 'Музику вимкнено');
+          if (musicOn) startBgm(); else window.clearTimeout(bgmTimer);
+          return;
+        }
+
+        if (save.mode === 'sea' && trappedPool && Math.hypot(e.clientX - eBtn.cx, e.clientY - eBtn.cy) <= eBtn.r + 14) {
+          triggerRowEscape(); return;
+        }
+        if (Math.hypot(e.clientX - fBtn.cx, e.clientY - fBtn.cy) <= fBtn.r + 10) { fireBroadside(); return; }
+        if (Math.hypot(e.clientX - nBtn.cx, e.clientY - nBtn.cy) <= nBtn.r + 10) { fireBowCannon(); return; }
+
+        try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+
+        if (controlMode === 'wheel') {
+          const wg = wheelGeom();
+          if (Math.hypot(e.clientX - wg.cx, e.clientY - wg.cy) <= wg.r + 36 && wheelPointerId === null) {
+            wheelPointerId = e.pointerId;
+            wheelLastPtrAng = Math.atan2(e.clientY - wg.cy, e.clientX - wg.cx);
+            return;
+          }
+        }
+
+        if (movePointerId === null) {
+          movePointerId = e.pointerId;
+          finger = { x: e.clientX, y: e.clientY };
+        }
+      });
+
+      canvas.addEventListener('pointermove', (e) => {
+        if (screenState !== 'play' || cutsceneActive) return;
+        if (e.pointerId === wheelPointerId && controlMode === 'wheel') {
+          const wg = wheelGeom();
+          const cur = Math.atan2(e.clientY - wg.cy, e.clientX - wg.cx);
+          let diff = cur - wheelLastPtrAng;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          wheelAngle = Math.max(-2.2, Math.min(2.2, wheelAngle + diff));
+          wheelLastPtrAng = cur;
+        } else if (e.pointerId === movePointerId && finger) {
+          finger = { x: e.clientX, y: e.clientY };
+        }
+      });
+
+      function releasePointer(e) {
+        if (e.pointerId === wheelPointerId) wheelPointerId = null;
+        if (e.pointerId === movePointerId) { movePointerId = null; finger = null; }
+      }
+      canvas.addEventListener('pointerup', releasePointer);
+      canvas.addEventListener('pointercancel', releasePointer);
+
+      window.addEventListener('keydown', (e) => {
+        keys[e.key] = 1;
+        unlock();
+        if (cutsceneActive) {
+          if (e.key === 'Escape' || e.key === ' ' || e.key === 'Enter') {
+            e.preventDefault();
+            cutsceneSkip.click();
+          }
+          return;
+        }
+        if (screenState === 'menu') {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); startVoyage(false); }
+          return;
+        }
+        if (portOfferModal) {
+          if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') { e.preventDefault(); closePortOfferModal(); }
+          return;
+        }
+        if (e.key === 'Escape') {
+          if (shipyardOpen) { shipyardOpen = false; startBgm(); } else { openMainMenu(); }
+          return;
+        }
+        if (e.key === ' ' || e.code === 'Space') {
+          e.preventDefault();
+          if (save.mode === 'sea' && trappedPool) triggerRowEscape(); else fireBroadside();
+        } else if (e.key === 'f' || e.key === 'F' || e.key === 'Enter') {
+          e.preventDefault(); fireBowCannon();
+        } else if ((e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') && save.mode === 'sea' && trappedPool) {
+          triggerRowEscape();
+        }
+      });
+      window.addEventListener('keyup', (e) => { keys[e.key] = 0; });
+      window.addEventListener('pagehide', store);
+      window.addEventListener('pointerup', unlock);
+
+      // =========================================================================
+      // 9. СЮЖЕТНІ ПЕРЕХОДИ: ФАЗА 1 (ПОРТ) -> ФАЗА 2 (БОС) -> ФАЗА 3 (РІЧКА)
+      // =========================================================================
+      function finish(win) {
+        window.clearTimeout(bgmTimer);
+        save.over = { win };
+        records.push(save.score);
+        records.sort((a, b) => b - a);
+        records = records.slice(0, 5);
+        writeStore(TOP_KEY, records);
+        finger = null;
+        movePointerId = null;
+        wheelPointerId = null;
+        shipyardOpen = false;
+        portOfferModal = null;
+        trappedPool = null;
+        overAt = performance.now();
+        store();
+
+        if (win) {
+          playCutscene('outro', () => {
+            overAt = performance.now();
+          });
+        }
+      }
+
+      function restart(withIntro) {
+        screenState = 'play';
+        popup = null;
+        shipyardOpen = false;
+        portOfferModal = null;
+        portReenterLock = false;
+        save = {
+          x: 0, y: 0, got: {}, level: 1, rescued: 0, aboard: [],
+          mapStats: {},
+          portPos: { x: DEFAULT_PORT.x, y: DEFAULT_PORT.y },
+          bossSpawned: false, bossDefeated: false, score: 0, coins: 0, wood: 0,
+          upg: { cabin: 0, bow: 0, bomb: 0, hull: 0, sails: 0 },
+          mode: 'sea', riverStage: 1, controlMode, zoomIdx, over: null, hp: 5
+        };
+        defaults();
+        cameraZoom = targetCameraZoom();
+        hp = 5; safe = 5; boss = null; foes = []; balls = []; playerShots = []; bowShots = [];
+        splashes = []; junk = []; bolts = []; wake = []; vx = 0; vy = 0; angle = -Math.PI / 2;
+        wheelAngle = 0; shotCd = 0; bowCd = 0; trappedPool = null; escapeProgress = 0;
+        poolImmuneKey = ''; poolImmuneT = 0; riverData = null; riverDams = []; riverBonus = [];
+        riverProgress = 0; storm = 0; stormWait = 35; bgmStep = 0;
+        store();
+
+        if (withIntro) {
+          playCutscene('intro', () => enterPlayAfterIntro(true));
+        } else {
+          startBgm();
+          say('Фаза 1/3: Врятуй пасажирів та відвези в Порт!');
+        }
+      }
+
+      function showSeaPopup() {
+        const lv = save.level;
+        const currentSea = sea();
+        ensureMapStat(lv);
+        popup = {
+          t: 0,
+          title: '🧭 Відкрито нове море!',
+          mainName: currentSea.name,
+          sub: 'Море ' + lv + ' з ' + LAST,
+          lines: [
+            'Фаза 1: Врятуй ' + needPassengers(lv) + ' пасажирів і відвези в Порт',
+            'Фаза 2: Переможи Вартового (' + currentSea.bossName + ')',
+            lv === 3 ? 'Бонус: шосте серце міцності ❤' : 'Бонус за шлях річкою: +' + 450 * (lv - 1)
+          ]
+        };
+        finger = null; movePointerId = null; wheelPointerId = null; vx = 0; vy = 0;
+        sound.level();
+        if (navigator.vibrate) navigator.vibrate([80, 60, 160]);
+      }
+
+      function showRiverPopup() {
+        const rTheme = riverTheme();
+        const nextSea = SEAS[save.riverStage];
+        popup = {
+          t: 0,
+          title: '🏞 Річковий перехід!',
+          mainName: rTheme.name,
+          sub: 'Шлях до «' + nextSea.name + '» (~25 сек)',
+          lines: [
+            'Пробивай носовою гарматою 🎯 греблі на річці!',
+            'У 3 бічних тупиках заховані скарби та ремонт ❤',
+            'У кінці річки — Порт-шлюз переходу у нове море'
+          ]
+        };
+        finger = null; movePointerId = null; wheelPointerId = null; vx = 0; vy = 0;
+        sound.level();
+        if (navigator.vibrate) navigator.vibrate([60, 50, 120]);
+      }
+
+      function disembarkPassengers(bonusPerHead, mapLevel) {
+        const count = save.aboard.length;
+        if (count <= 0) return 0;
+        const gained = count * bonusPerHead;
+        save.rescued += count;
+        save.score += gained;
+        save.coins += gained;
+        const stat = ensureMapStat(mapLevel || save.level);
+        stat.delivered += count;
+        save.aboard = [];
+        return gained;
+      }
+
+      function arriveAtSeaPort() {
+        const wasAboard = save.aboard.length;
+        const gained = disembarkPassengers(150 * save.level, save.level);
+
+        if (wasAboard > 0) {
+          sound.find();
+          if (navigator.vibrate) navigator.vibrate(70);
+          if (hp < maxHp()) hp = Math.min(maxHp(), hp + 1);
+
+          const needBossNow = save.rescued >= needPassengers() && !save.bossSpawned && !save.bossDefeated;
+          const canUpgradeNow = UPGRADES.some(
+            (u) => (save.upg[u.key] || 0) < u.max && save.coins >= upgradeCost(u)
+          );
+
+          if (canUpgradeNow) {
+            const altIdx = (save.upg.bow || 0) <= (save.upg.bomb || 0) ? 1 : 2;
+            portOfferModal = { gained, rescuedCount: wasAboard, spawnBossAfter: needBossNow, altIdx };
+            finger = null; movePointerId = null; wheelPointerId = null; vx = 0; vy = 0;
+            store();
+            return;
+          }
+
+          if (needBossNow) {
+            spawnSeaBoss(true);
+            store();
+            return;
+          } else {
+            const st = ensureMapStat(save.level);
+            say('⚓ Висаджено (' + st.delivered + '/' + st.target + ')! +' + gained + ' балів');
+          }
+          store();
+        }
+
+        if (save.bossDefeated) {
+          if (save.level >= LAST) {
+            sound.level();
+            finish(true);
+            return;
+          }
+          const nextStage = save.level;
+          startRiverTransition(nextStage);
+          msgT = 0;
+          showRiverPopup();
+        }
+      }
+
+      function completeRiverTransition() {
+        const gained = disembarkPassengers(150 * save.riverStage, save.riverStage);
+        save.level = Math.min(LAST, save.riverStage + 1);
+        save.mode = 'sea';
+        save.rescued = 0;
+        ensureMapStat(save.level);
+        save.bossSpawned = false;
+        save.bossDefeated = false;
+        save.portPos = { x: DEFAULT_PORT.x, y: DEFAULT_PORT.y };
+        save.x = 0; save.y = 0; vx = 0; vy = 0; angle = -Math.PI / 2; wheelAngle = 0;
+        hp = maxHp(); safe = 4.5; boss = null; foes = []; balls = []; bowShots = [];
+        bolts = []; junk = []; wake = []; riverData = null; riverDams = []; riverBonus = [];
+        storm = 0; stormWait = 30; bgmStep = 0; msgT = 0;
+        if (gained > 0) say('У річковому порту висаджено пасажирів: +' + gained);
+        store();
+        showSeaPopup();
+      }
+
+      // =========================================================================
+      // 10. ОНОВЛЕННЯ БОСА МОРЯ, НЕБЕЗПЕК, ВИРУ ТА ГАРМАТ
+      // =========================================================================
+      function hit(n, why) {
+        if (safe > 0) return;
+        hp -= n;
+        safe = 2;
+        if (navigator.vibrate) navigator.vibrate(150);
+        say(why);
+        if (hp <= 0) {
+          hp = 0;
+          sound.lose();
+          finish(false);
+        } else {
+          sound.hit();
+        }
+      }
+
+      function damageBoss(dmg) {
+        if (!boss) return;
+        boss.hp -= dmg;
+        boss.flashT = 0.25;
+        sound.hit();
+        splashes.push({ x: boss.x, y: boss.y, t: 0, maxT: 0.55, type: 'hit' });
+
+        if (boss.hp <= 0) {
+          const bossReward = 450 * save.level;
+          save.score += bossReward;
+          save.coins += bossReward;
+          save.bossDefeated = true;
+          save.bossSpawned = false;
+
+          for (let i = 0; i < 6; i++) {
+            const a = (i / 6) * Math.PI * 2;
+            junk.push({ x: boss.x + Math.cos(a) * 55, y: boss.y + Math.sin(a) * 55, a: Math.random() * 6 });
+          }
+          if (hp < maxHp()) hp = Math.min(maxHp(), hp + 2);
+
+          sound.level();
+          if (navigator.vibrate) navigator.vibrate([100, 60, 180]);
+          const deadName = boss.name;
+          boss = null;
+          bgmStep = 0;
+          store();
+          say(
+            save.level >= LAST
+              ? 'Фаза 3/3: ' + deadName + ' переможений! Пливи в Порт!'
+              : 'Фаза 3/3: ' + deadName + ' переможений! Пливи в Порт до річки!'
+          );
+        }
+      }
+
+      function updateBoss(dt) {
+        if (!boss) return;
+        boss.phase += dt;
+        if (boss.flashT > 0) boss.flashT = Math.max(0, boss.flashT - dt);
+
+        const toPlayer = Math.atan2(save.y - boss.y, save.x - boss.x);
+        const distToPlayer = Math.hypot(save.x - boss.x, save.y - boss.y);
+
+        const orbitR = 135;
+        const targetX = boss.homeX + Math.cos(boss.phase * 0.65) * orbitR;
+        const targetY = boss.homeY + Math.sin(boss.phase * 0.65) * (orbitR * 0.55);
+        boss.x += (targetX - boss.x) * Math.min(1, dt * 1.6);
+        boss.y += (targetY - boss.y) * Math.min(1, dt * 1.6);
+        boss.angle = toPlayer;
+
+        if (distToPlayer < 56) {
+          hit(1, 'Зіткнення з Вартовим моря!');
+          const pushAng = Math.atan2(save.y - boss.y, save.x - boss.x);
+          save.x = boss.x + Math.cos(pushAng) * 64;
+          save.y = boss.y + Math.sin(pushAng) * 64;
+        }
+
+        boss.shotT -= dt;
+        boss.specialT -= dt;
+
+        if (boss.type === 'frigate') {
+          if (boss.shotT <= 0 && distToPlayer < 520) {
+            boss.shotT = 2.6;
+            for (const spread of [-0.22, 0.22]) {
+              const a = toPlayer + spread;
+              balls.push({ x: boss.x, y: boss.y, vx: Math.cos(a) * 200, vy: Math.sin(a) * 200, t: 0 });
+            }
+          }
+        } else if (boss.type === 'kraken') {
+          if (boss.shotT <= 0 && distToPlayer < 540) {
+            boss.shotT = 2.3;
+            for (let k = 0; k < 3; k++) {
+              const a = toPlayer + (k - 1) * 0.24;
+              balls.push({ x: boss.x, y: boss.y, vx: Math.cos(a) * 210, vy: Math.sin(a) * 210, t: 0, ice: true });
+            }
+          }
+        } else if (boss.type === 'leviathan') {
+          if (boss.shotT <= 0 && distToPlayer < 560) {
+            boss.shotT = 2.1;
+            for (const spread of [-0.3, 0, 0.3]) {
+              const a = toPlayer + spread;
+              balls.push({ x: boss.x, y: boss.y, vx: Math.cos(a) * 225, vy: Math.sin(a) * 225, t: 0, ice: true });
+            }
+          }
+        } else if (boss.type === 'galleon') {
+          if (boss.shotT <= 0 && distToPlayer < 560) {
+            boss.shotT = 2.2;
+            for (const spread of [-0.26, 0, 0.26]) {
+              const a = toPlayer + spread;
+              balls.push({ x: boss.x, y: boss.y, vx: Math.cos(a) * 230, vy: Math.sin(a) * 230, t: 0, fire: true });
+            }
+          }
+          if (boss.specialT <= 0 && distToPlayer < 520) {
+            boss.specialT = 4.2;
+            bolts.push({
+              x: save.x + vx * 0.35 + (Math.random() - 0.5) * 90,
+              y: save.y + vy * 0.35 + (Math.random() - 0.5) * 90,
+              t: 0
+            });
+          }
+        } else {
+          if (boss.shotT <= 0 && distToPlayer < 580) {
+            boss.shotT = 2.4;
+            for (let k = 0; k < 5; k++) {
+              const a = boss.phase + (k / 5) * Math.PI * 2;
+              balls.push({ x: boss.x, y: boss.y, vx: Math.cos(a) * 215, vy: Math.sin(a) * 215, t: 0, fire: true });
+            }
+          }
+          if (boss.specialT <= 0 && distToPlayer < 540) {
+            boss.specialT = 3.8;
+            bolts.push({
+              x: save.x + (Math.random() - 0.5) * 110,
+              y: save.y + (Math.random() - 0.5) * 110,
+              t: 0
+            });
+          }
+        }
+      }
+
+      function dangers(dt) {
+        if (save.over || popup || portOfferModal) return;
+        const currentSea = sea();
+
+        safe -= dt;
+        shotCd = Math.max(0, shotCd - dt);
+        bowCd = Math.max(0, bowCd - dt);
+        escapePulse = Math.max(0, escapePulse - dt * 3);
+        if (poolImmuneT > 0) {
+          poolImmuneT -= dt;
+          if (poolImmuneT <= 0) poolImmuneKey = '';
+        }
+
+        const far = (Math.hypot(W, H) / 2) / cameraZoom + 500;
+        const dist = (o) => Math.hypot(o.x - save.x, o.y - save.y);
+
+        let activeTrap = null;
+        for (const p of pools()) {
+          if (p.key === poolImmuneKey) continue;
+          const dx = p.x - save.x;
+          const dy = p.y - save.y;
+          const d = Math.hypot(dx, dy) || 1;
+
+          if (d < p.r * 1.6) {
+            const f = (1 - d / (p.r * 1.6)) * 280;
+            save.x += ((dx / d) * f * 0.85 - (dy / d) * f) * dt;
+            save.y += ((dy / d) * f * 0.85 + (dx / d) * f) * dt;
+
+            if (d < p.r * 0.9) { activeTrap = p; angle += 2.2 * dt; }
+            if (d < 24) hit(1, 'Вир жбурляє корабель!');
+          }
+        }
+
+        if (activeTrap) {
+          if (!trappedPool || trappedPool.key !== activeTrap.key) {
+            trappedPool = activeTrap;
+            escapeProgress = 28;
+            say('Вир затягує! Швидко тисни «Веслуй!»');
+          } else {
+            trappedPool = activeTrap;
+            escapeProgress = Math.max(0, escapeProgress - 18 * dt);
+          }
+        } else {
+          trappedPool = null;
+          escapeProgress = 0;
+        }
+
+        if (boss) {
+          updateBoss(dt);
+        } else {
+          spawnT -= dt;
+          if (spawnT <= 0) {
+            spawnT = (5.5 + Math.random() * 5) / currentSea.foeRate;
+            if (Math.hypot(save.x, save.y) > 350 && foes.length < 1 + save.level) {
+              const pirate = currentSea.pirateChance > 0 && Math.random() < currentSea.pirateChance && !foes.some((f) => f.pirate);
+              const q = ring();
+              foes.push({ x: q.x, y: q.y, a: q.a + 3.14, pirate, shot: 2, life: 25 });
+            }
+          }
+        }
+
+        for (const f of foes) {
+          f.life -= dt;
+          const d = dist(f);
+          const to = Math.atan2(save.y - f.y, save.x - f.x);
+          f.a = f.life > 0 ? to : to + 3.14;
+          const v = f.pirate ? (d > 190 || f.life <= 0 ? 125 : 0) : 165;
+          f.x += Math.cos(f.a) * v * dt;
+          f.y += Math.sin(f.a) * v * dt;
+
+          for (const s of around(1)) {
+            const ix = f.x - s.x; const iy = f.y - s.y; const l = Math.hypot(ix, iy) || 1;
+            if (l < s.r + 16) { f.x = s.x + (ix / l) * (s.r + 16); f.y = s.y + (iy / l) * (s.r + 16); }
+          }
+
+          if (f.pirate) {
+            f.shot -= dt;
+            if (f.shot <= 0 && d < 320 && f.life > 0) {
+              f.shot = 2.6;
+              balls.push({ x: f.x, y: f.y, vx: Math.cos(to) * 190, vy: Math.sin(to) * 190, t: 0 });
+            }
+          }
+
+          if (d < 34) { hit(1, f.pirate ? 'Піратський таран!' : 'Акула вкусила борт!'); f.life = 0; }
+        }
+        foes = foes.filter((f) => !f.dead && dist(f) < far);
+
+        for (const s of playerShots) {
+          s.t += dt;
+          const p = Math.min(1, s.t / s.maxT);
+          s.x = s.sx + (s.tx - s.sx) * p;
+          s.y = s.sy + (s.ty - s.sy) * p;
+          s.z = Math.sin(p * Math.PI) * 28;
+
+          if (onIsland(s.x, s.y, 2)) { s.t = s.maxT + 1; splashes.push({ x: s.x, y: s.y, t: 0, maxT: 0.4, type: 'water' }); continue; }
+          if (boss && Math.hypot(s.x - boss.x, s.y - boss.y) < 52) { s.t = s.maxT + 1; damageBoss(s.dmg || 1); continue; }
+
+          for (const f of foes) {
+            if (!f.dead && Math.hypot(s.x - f.x, s.y - f.y) < (f.pirate ? 32 : 26)) {
+              f.dead = true; s.t = s.maxT + 1;
+              const pts = f.pirate ? 120 : 60;
+              save.score += pts; save.coins += pts;
+              junk.push({ x: f.x, y: f.y, a: Math.random() * 6 });
+              splashes.push({ x: f.x, y: f.y, t: 0, maxT: 0.55, type: 'hit' });
+              sound.hit();
+              say(f.pirate ? 'Піратський корабель потоплено! +' + pts : 'Акулу відігнано! +' + pts);
+              break;
+            }
+          }
+          if (s.t >= s.maxT && s.t <= s.maxT + dt * 2) splashes.push({ x: s.x, y: s.y, t: 0, maxT: 0.5, type: 'water' });
+        }
+        playerShots = playerShots.filter((s) => s.t < s.maxT);
+
+        for (const bs of bowShots) {
+          bs.t += dt; bs.x += bs.vx * dt; bs.y += bs.vy * dt;
+          if (onIsland(bs.x, bs.y, 2)) { bs.t = bs.maxT + 1; splashes.push({ x: bs.x, y: bs.y, t: 0, maxT: 0.35, type: 'water' }); continue; }
+          if (boss && Math.hypot(bs.x - boss.x, bs.y - boss.y) < 50) { bs.t = bs.maxT + 1; damageBoss(bs.dmg || 1); continue; }
+
+          for (const f of foes) {
+            if (!f.dead && Math.hypot(bs.x - f.x, bs.y - f.y) < (f.pirate ? 30 : 24)) {
+              f.dead = true; bs.t = bs.maxT + 1;
+              const pts = f.pirate ? 120 : 60;
+              save.score += pts; save.coins += pts;
+              junk.push({ x: f.x, y: f.y, a: Math.random() * 6 });
+              splashes.push({ x: f.x, y: f.y, t: 0, maxT: 0.55, type: 'hit' });
+              sound.hit();
+              say(f.pirate ? 'Пряме влучання в пірата! +' + pts : 'Влучно по акулі! +' + pts);
+              break;
+            }
+          }
+          if (bs.t >= bs.maxT && bs.t <= bs.maxT + dt * 2) splashes.push({ x: bs.x, y: bs.y, t: 0, maxT: 0.4, type: 'water' });
+        }
+        bowShots = bowShots.filter((bs) => bs.t < bs.maxT);
+
+        for (const sp of splashes) sp.t += dt;
+        splashes = splashes.filter((sp) => sp.t < sp.maxT);
+
+        for (const b of balls) {
+          b.t += dt; b.x += b.vx * dt; b.y += b.vy * dt;
+          if (onIsland(b.x, b.y, 4)) b.t = 9;
+          else if (dist(b) < 24) { b.t = 9; hit(1, 'Влучання ворожого снаряда!'); }
+        }
+        balls = balls.filter((b) => b.t < 2.6);
+
+        junkT -= dt;
+        if (junkT <= 0) {
+          junkT = 4;
+          if (junk.length < 6) { const q = ring(); junk.push({ x: q.x, y: q.y, a: Math.random() * 6 }); }
+        }
+        const nearPools = pools();
+        for (const o of junk) {
+          for (const p of nearPools) {
+            const jdx = p.x - o.x; const jdy = p.y - o.y; const jd = Math.hypot(jdx, jdy) || 1;
+            if (jd < p.r * 1.4) {
+              const jf = (1 - jd / (p.r * 1.4)) * 120;
+              o.x += ((jdx / jd) * jf * 0.6 - (jdy / jd) * jf) * dt;
+              o.y += ((jdy / jd) * jf * 0.6 + (jdx / jd) * jf) * dt;
+            }
+          }
+          if (dist(o) < 34) {
+            o.used = 1; save.wood++; save.score += 10; save.coins += 10;
+            if (save.wood % 3 === 0 && hp < maxHp()) { hp++; say('Корпус залатано! +❤'); }
+            else say(currentSea.theme === 'ice' ? 'Підібрано крижину +10' : 'Підібрано уламки +10');
+          }
+        }
+        junk = junk.filter((o) => !o.used && dist(o) < far);
+
+        if (!boss) {
+          if (storm > 0) {
+            storm -= dt;
+            save.x += Math.sin(time * 1.3) * 55 * dt;
+            save.y += Math.cos(time * 0.9) * 55 * dt;
+            boltT -= dt;
+            if (boltT <= 0) {
+              boltT = 1.3;
+              const bx = save.x + vx + (Math.random() - 0.5) * 220;
+              const by = save.y + vy + (Math.random() - 0.5) * 220;
+              if (!onIsland(bx, by, 20)) bolts.push({ x: bx, y: by, t: 0 });
+            }
+            if (storm <= 0) { stormWait = 45 + Math.random() * 25; say('Шторм вщух'); }
+          } else if (currentSea.stormRate > 0) {
+            stormWait -= dt * currentSea.stormRate;
+            if (stormWait <= 0) { storm = 18; boltT = 2; say('⛈ Починається шторм! Уникай червоних кіл'); }
+          }
+        }
+
+        for (const b of bolts) {
+          const was = b.t; b.t += dt;
+          if (was < 1 && b.t >= 1 && dist(b) < 50) hit(1, 'Удар блискавки!');
+        }
+        bolts = bolts.filter((b) => b.t < 1.25);
+      }
+
+      // =========================================================================
+      // 11. ОНОВЛЕННЯ РІЧКОВОГО ПЕРЕХОДУ ТА ГРЕБЕЛЬ
+      // =========================================================================
+      function updateRiver(dt) {
+        if (!riverData) buildRiver(save.riverStage);
+
+        riverBumpCd = Math.max(0, riverBumpCd - dt);
+        shotCd = Math.max(0, shotCd - dt);
+        bowCd = Math.max(0, bowCd - dt);
+
+        for (const dam of riverDams) {
+          if (dam.hitFlash > 0) dam.hitFlash = Math.max(0, dam.hitFlash - dt * 3);
+          if (dam.broken) continue;
+
+          const dx = save.x - dam.x; const dy = save.y - dam.y;
+          const fwd = Math.cos(dam.ang) * dx + Math.sin(dam.ang) * dy;
+          const side = -Math.sin(dam.ang) * dx + Math.cos(dam.ang) * dy;
+          const thickness = 34;
+
+          if (Math.abs(fwd) < thickness && Math.abs(side) < dam.r) {
+            const sign = fwd >= 0 ? 1 : -1;
+            const push = thickness - Math.abs(fwd);
+            save.x += Math.cos(dam.ang) * sign * push;
+            save.y += Math.sin(dam.ang) * sign * push;
+            vx *= -0.25; vy *= -0.25;
+            if (riverBumpCd <= 0) { riverBumpCd = 0.7; sound.hit(); say('Гребля! Пробий її носовою гарматою 🎯'); }
+          }
+        }
+
+        const shipRadius = 20 * shipVisualScale();
+        const closest = closestRiverPoint(save.x, save.y);
+        if (closest) {
+          const maxAllowed = closest.r - shipRadius;
+          if (closest.dist > maxAllowed) {
+            const nx = (save.x - closest.cx) / (closest.dist || 1);
+            const ny = (save.y - closest.cy) / (closest.dist || 1);
+            save.x = closest.cx + nx * maxAllowed;
+            save.y = closest.cy + ny * maxAllowed;
+
+            const vn = vx * nx + vy * ny;
+            if (vn > 0) { vx -= nx * vn * 1.15; vy -= ny * vn * 1.15; }
+            if (riverBumpCd <= 0 && vn > 35) {
+              riverBumpCd = 0.45;
+              splashes.push({ x: save.x + nx * 16, y: save.y + ny * 16, t: 0, maxT: 0.4, type: 'water' });
+            }
+          }
+        }
+
+        for (const b of riverBonus) {
+          if (!b.taken && Math.hypot(b.x - save.x, b.y - save.y) < 38) {
+            b.taken = true; sound.find();
+            if (navigator.vibrate) navigator.vibrate(60);
+            if (b.kind === 'heal') {
+              if (hp < maxHp()) { hp++; say('Знайдено припас у рукаві! +❤'); }
+              else { save.score += 75; save.coins += 75; say('Скарб мандрівника! +75'); }
+            } else if (b.kind === 'chest') {
+              save.score += 75; save.coins += 75;
+              if (hp < maxHp()) hp++;
+              say('Таємна скриня у тупику! +75');
+            } else if (b.kind === 'gem') {
+              save.score += 75; save.coins += 75; say('Річковий самоцвіт у тупику! +75');
+            } else {
+              save.score += 40; save.coins += 40; say('Підібрано деревину! +40');
+            }
+          }
+        }
+
+        function damageDam(dam, dmg) {
+          if (dam.broken) return;
+          dam.hp -= dmg; dam.hitFlash = 1; sound.hit();
+          splashes.push({ x: dam.x, y: dam.y, t: 0, maxT: 0.5, type: 'hit' });
+          if (dam.hp <= 0) {
+            dam.broken = true; save.score += 65; save.coins += 65;
+            if (navigator.vibrate) navigator.vibrate([50, 40, 90]);
+            say('Греблю пробито! Шлях вільний +65');
+          } else {
+            say('Влучання у греблю! Залишилось: ' + dam.hp);
+          }
+        }
+
+        for (const bs of bowShots) {
+          bs.t += dt; bs.x += bs.vx * dt; bs.y += bs.vy * dt;
+          let hitDam = false;
+          for (const dam of riverDams) {
+            if (dam.broken) continue;
+            const dx = bs.x - dam.x; const dy = bs.y - dam.y;
+            const fwd = Math.cos(dam.ang) * dx + Math.sin(dam.ang) * dy;
+            const side = -Math.sin(dam.ang) * dx + Math.cos(dam.ang) * dy;
+            if (Math.abs(fwd) < 26 && Math.abs(side) < dam.r) {
+              bs.t = bs.maxT + 1; damageDam(dam, bs.dmg || 1); hitDam = true; break;
+            }
+          }
+          if (hitDam) continue;
+          const rp = closestRiverPoint(bs.x, bs.y);
+          if (rp && rp.dist > rp.r - 10) { bs.t = bs.maxT + 1; splashes.push({ x: bs.x, y: bs.y, t: 0, maxT: 0.45, type: 'water' }); }
+          else if (bs.t >= bs.maxT && bs.t <= bs.maxT + dt * 2) splashes.push({ x: bs.x, y: bs.y, t: 0, maxT: 0.45, type: 'water' });
+        }
+        bowShots = bowShots.filter((bs) => bs.t < bs.maxT);
+
+        for (const s of playerShots) {
+          s.t += dt; const p = Math.min(1, s.t / s.maxT);
+          s.x = s.sx + (s.tx - s.sx) * p; s.y = s.sy + (s.ty - s.sy) * p; s.z = Math.sin(p * Math.PI) * 28;
+          let hitDam = false;
+          for (const dam of riverDams) {
+            if (dam.broken) continue;
+            if (Math.hypot(s.x - dam.x, s.y - dam.y) < dam.r * 0.78) {
+              s.t = s.maxT + 1; damageDam(dam, s.dmg || 1); hitDam = true; break;
+            }
+          }
+          if (hitDam) continue;
+          const rp = closestRiverPoint(s.x, s.y);
+          if (rp && rp.dist > rp.r - 10) { s.t = s.maxT + 1; splashes.push({ x: s.x, y: s.y, t: 0, maxT: 0.45, type: 'water' }); }
+          else if (s.t >= s.maxT && s.t <= s.maxT + dt * 2) splashes.push({ x: s.x, y: s.y, t: 0, maxT: 0.5, type: 'water' });
+        }
+        playerShots = playerShots.filter((s) => s.t < s.maxT);
+
+        for (const sp of splashes) sp.t += dt;
+        splashes = splashes.filter((sp) => sp.t < sp.maxT);
+
+        const totalSpan = Math.abs(riverData.finish.y - riverData.start.y) || 1;
+        const passed = Math.max(0, riverData.start.y - save.y);
+        riverProgress = Math.max(0, Math.min(1, passed / totalSpan));
+
+        if (Math.hypot(save.x - riverData.finish.x, save.y - riverData.finish.y) < 130 || save.y <= riverData.finish.y + 30) {
+          completeRiverTransition();
+        }
+      }
+
+      function update(dt) {
+        if (save.over || popup || portOfferModal || cutsceneActive) return;
+        time += dt;
+        msgT -= dt;
+
+        cameraZoom += (targetCameraZoom() - cameraZoom) * Math.min(1, dt * 4.5);
+
+        const keyX = (keys.ArrowRight || 0) - (keys.ArrowLeft || 0);
+        const keyY = (keys.ArrowDown || 0) - (keys.ArrowUp || 0);
+        let targetVx = 0;
+        let targetVy = 0;
+
+        if (controlMode === 'wheel') {
+          if (keyX !== 0) {
+            wheelAngle = Math.max(-2.2, Math.min(2.2, wheelAngle + keyX * 3.0 * dt));
+          } else if (wheelPointerId === null) {
+            wheelAngle *= Math.pow(0.06, dt);
+            if (Math.abs(wheelAngle) < 0.01) wheelAngle = 0;
+          }
+          const turnRate = (wheelAngle / 2.2) * 2.55 * turnMultiplier();
+          angle += turnRate * dt;
+          const throttle = finger || keyY < 0 ? 1.0 : keyY > 0 ? 0.25 : 0.68;
+          targetVx = Math.cos(angle) * speed() * throttle;
+          targetVy = Math.sin(angle) * speed() * throttle;
+        } else {
+          let dx = keyX; let dy = keyY;
+          if (finger) { dx = finger.x - W / 2; dy = finger.y - H / 2; }
+          const d = Math.hypot(dx, dy);
+          if (d > (finger ? 20 : 0)) { targetVx = (dx / d) * speed(); targetVy = (dy / d) * speed(); }
+        }
+
+        const k = Math.min(1, dt * 2.2);
+        const trapFactor = save.mode === 'sea' && trappedPool ? 0.15 : 1.0;
+        vx += (targetVx * trapFactor - vx) * k;
+        vy += (targetVy * trapFactor - vy) * k;
+        save.x += vx * dt;
+        save.y += vy * dt;
+
+        if (!trappedPool && controlMode === 'touch' && Math.hypot(vx, vy) > 8) angle = Math.atan2(vy, vx);
+
+        if (Math.hypot(vx, vy) > 10) {
+          const sc = shipVisualScale();
+          wake.push({ x: save.x - Math.cos(angle) * (26 * sc), y: save.y - Math.sin(angle) * (26 * sc), t: 0 });
+        }
+        for (const w of wake) w.t += dt;
+        wake = wake.filter((w) => w.t < 1.2);
+
+        if (save.mode === 'river') {
+          updateRiver(dt);
+        } else {
+          const shipPad = 22 * shipVisualScale();
+          const st = ensureMapStat(save.level);
+          for (const s of around(1)) {
+            const ix = save.x - s.x; const iy = save.y - s.y; const l = Math.hypot(ix, iy) || 1;
+            const min = s.r + shipPad;
+
+            if (l < min + 14 && !Object.prototype.hasOwnProperty.call(save.got, s.key)) {
+              if (save.aboard.length < cabinCapacity()) {
+                save.got[s.key] = s.kind;
+                save.aboard.push(s.kind);
+                st.picked++;
+                sound.find();
+                if (navigator.vibrate) navigator.vibrate(80);
+                say(PASSENGERS[s.kind][0] + ' На борту: ' + PASSENGERS[s.kind][1] + ' (' + save.aboard.length + '/' + cabinCapacity() + ' • зібрано ' + st.picked + ')');
+                store();
+              } else if (msgT <= 0.4) {
+                say('Каюта повна (' + save.aboard.length + '/' + cabinCapacity() + ')! Відвези в Порт ⚓');
+              }
+            }
+
+            if (l < min) { save.x = s.x + (ix / l) * min; save.y = s.y + (iy / l) * min; }
+          }
+
+          if (save.portPos) {
+            const portDist = Math.hypot(save.x - save.portPos.x, save.y - save.portPos.y);
+            if (portDist < 96) {
+              if (!portReenterLock) {
+                portReenterLock = true;
+                arriveAtSeaPort();
+                if (save.over || save.mode === 'river') return;
+              }
+            } else if (portDist > 125) {
+              portReenterLock = false;
+            }
+          }
+
+          dangers(dt);
+        }
+
+        saveT += dt;
+        if (saveT > 2) { saveT = 0; store(); }
+      }
+
+      // =========================================================================
+      // 12. ВІЗУАЛІЗАЦІЯ: СТАРТОВЕ МЕНЮ, СВІТ, КОРАБЕЛЬ ТА КОНТЕКСТНИЙ HUD
+      // =========================================================================
+      function circle(x, y, r, col) {
+        g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+      }
+      function text(t, x, y, s, col, al, maxW) {
+        g.font = 'bold ' + s + 'px system-ui, -apple-system, sans-serif';
+        g.fillStyle = col || '#fff'; g.textAlign = al || 'center'; g.textBaseline = 'middle';
+        g.fillText(t, x, y, maxW || W - 28);
+      }
+
+      function drawShipMesh(shipAngle, sc, onboardCount) {
+        g.save(); g.rotate(shipAngle); g.scale(sc, sc);
+        g.fillStyle = '#2d343b'; g.fillRect(26, -3.5, 14, 7);
+        g.fillStyle = '#ffd54a'; g.fillRect(36, -4.5, 3, 9);
+        g.fillStyle = '#8a5530';
+        g.beginPath(); g.moveTo(34, 0); g.quadraticCurveTo(10, -22, -26, -14); g.lineTo(-26, 14); g.quadraticCurveTo(10, 22, 34, 0); g.fill();
+        g.fillStyle = '#a86b3e';
+        g.beginPath(); g.moveTo(26, 0); g.quadraticCurveTo(8, -16, -22, -10); g.lineTo(-22, 10); g.quadraticCurveTo(8, 16, 26, 0); g.fill();
+        for (let p = 0; p < onboardCount; p++) {
+          const row = p % 2 === 0 ? -6.5 : 6.5; const col = -18 + Math.floor(p / 2) * 7;
+          circle(col, row, 3.2, '#ffd54a'); circle(col, row, 1.9, '#2b2022');
+        }
+        g.fillStyle = '#fff'; g.beginPath(); g.moveTo(-2, -24); g.quadraticCurveTo(20, 0, -2, 24); g.closePath(); g.fill();
+        if (cabinLevel() >= 2) { g.strokeStyle = '#ffd54a'; g.lineWidth = 1.6; g.stroke(); }
+        circle(-2, 0, 4, '#4a2c18'); g.restore();
+      }
+
+      function drawStartMenu() {
+        const bgSea = sea();
+        g.fillStyle = bgSea.water; g.fillRect(0, 0, W, H);
+        g.strokeStyle = 'rgba(255, 255, 255, 0.16)'; g.lineWidth = 2.2;
+        const driftX = (time * 36) % 90; const driftY = (time * 14) % 70;
+        for (let x = -90; x < W + 90; x += 90) {
+          for (let y = -70; y < H + 70; y += 70) {
+            g.beginPath(); g.arc(x - driftX + Math.sin(time + y / 90) * 8, y - driftY, 13, 0.3, 2.8); g.stroke();
+          }
+        }
+        const demoIslX = W * 0.18; const demoIslY = H * 0.22;
+        circle(demoIslX, demoIslY, 62 + Math.sin(time * 2) * 3, bgSea.shallows);
+        circle(demoIslX, demoIslY, 46, bgSea.beach);
+        circle(demoIslX - 4, demoIslY - 3, 31, bgSea.land);
+        const boatX = W * 0.5 + Math.cos(time * 0.55) * Math.min(W * 0.34, 240);
+        const boatY = Math.max(46, getMenuLayout().y - 38) + Math.sin(time * 1.1) * 14;
+        const boatAng = Math.atan2(Math.cos(time * 1.1) * 14 * 1.1, -Math.sin(time * 0.55) * Math.min(W * 0.34, 240) * 0.55);
+        g.save(); g.translate(boatX, boatY); drawShipMesh(boatAng, 1.08, 2); g.restore();
+
+        const ml = getMenuLayout();
+        g.fillStyle = 'rgba(6, 30, 48, 0.92)'; g.fillRect(ml.x, ml.y, ml.w, ml.h);
+        g.strokeStyle = '#ffd54a'; g.lineWidth = 3.5; g.strokeRect(ml.x, ml.y, ml.w, ml.h);
+
+        text('⚓ Веселий капітан', W / 2, ml.y + 40, 27, '#ffd54a', 'center', ml.w - 24);
+        text('Рятувальна експедиція 5 морів', W / 2, ml.y + 72, 14.5, '#5ee0e6', 'center', ml.w - 24);
+        text('Керування кораблем:', W / 2, ml.ctrlTouch.y - 14, 12.5, '#9ec9db');
+        const isTouch = controlMode === 'touch';
+
+        g.fillStyle = isTouch ? '#ffd54a' : 'rgba(255, 255, 255, 0.1)';
+        g.fillRect(ml.ctrlTouch.x, ml.ctrlTouch.y, ml.ctrlTouch.w, ml.ctrlTouch.h);
+        text('👆 Тач', ml.ctrlTouch.x + ml.ctrlTouch.w / 2, ml.ctrlTouch.y + ml.ctrlTouch.h / 2, 15, isTouch ? '#061e30' : '#fff', 'center', ml.ctrlTouch.w - 10);
+
+        g.fillStyle = !isTouch ? '#ffd54a' : 'rgba(255, 255, 255, 0.1)';
+        g.fillRect(ml.ctrlWheel.x, ml.ctrlWheel.y, ml.ctrlWheel.w, ml.ctrlWheel.h);
+        text('☸ Штурвал', ml.ctrlWheel.x + ml.ctrlWheel.w / 2, ml.ctrlWheel.y + ml.ctrlWheel.h / 2, 15, !isTouch ? '#061e30' : '#fff', 'center', ml.ctrlWheel.w - 10);
+
+        text('Масштаб огляду (Зум екрану):', W / 2, ml.zoomBtns[0].y - 14, 12.5, '#9ec9db');
+        ml.zoomBtns.forEach((zb, idx) => {
+          const active = zoomIdx === idx; const zm = ZOOM_MODES[idx];
+          g.fillStyle = active ? '#5ee0e6' : 'rgba(255, 255, 255, 0.1)';
+          g.fillRect(zb.x, zb.y, zb.w, zb.h);
+          text('🔍 ' + zm.label, zb.x + zb.w / 2, zb.y + 15, 12.5, active ? '#061e30' : '#fff', 'center', zb.w - 6);
+          text(zm.tag, zb.x + zb.w / 2, zb.y + 32, 10.5, active ? '#061e30' : '#9ec9db', 'center', zb.w - 6);
+        });
+
+        g.fillStyle = '#38b000'; g.fillRect(ml.btnPlay.x, ml.btnPlay.y, ml.btnPlay.w, ml.btnPlay.h);
+        g.strokeStyle = '#ffd54a'; g.lineWidth = 2.5; g.strokeRect(ml.btnPlay.x, ml.btnPlay.y, ml.btnPlay.w, ml.btnPlay.h);
+
+        if (hasExistingSave) {
+          text('▶ Продовжити плавання', W / 2, ml.btnPlay.y + 20, 17, '#fff', 'center', ml.btnPlay.w - 16);
+          text(sea().name + ' (' + save.level + '/' + LAST + ') • 💰 ' + save.coins, W / 2, ml.btnPlay.y + 39, 12, '#ffd54a', 'center', ml.btnPlay.w - 16);
+        } else {
+          text('▶ В плавання!', W / 2, ml.btnPlay.y + ml.btnPlay.h / 2, 19, '#fff', 'center', ml.btnPlay.w - 16);
+        }
+
+        if (ml.btnNew) {
+          g.fillStyle = 'rgba(255, 255, 255, 0.1)'; g.fillRect(ml.btnNew.x, ml.btnNew.y, ml.btnNew.w, ml.btnNew.h);
+          text('↺ Почати нову експедицію', W / 2, ml.btnNew.y + ml.btnNew.h / 2, 14, '#5ee0e6', 'center', ml.btnNew.w - 16);
+        }
+      }
+
+      function drawIsland(s) {
+        const x = s.x - save.x; const y = s.y - save.y;
+        const visLimit = (Math.max(W, H) / 2) / cameraZoom + 160;
+        if (Math.abs(x) > visLimit || Math.abs(y) > visLimit) return;
+        const currentSea = sea();
+        circle(x, y, s.r + 16 + Math.sin(time * 2 + s.i) * 3, currentSea.shallows);
+        circle(x, y, s.r, currentSea.beach);
+        circle(x - s.r * 0.08, y - s.r * 0.06, s.r * 0.68, currentSea.land);
+        for (let n = 0; n < 3; n++) {
+          const a = rnd(s.i, s.j, 10 + n) * 6.28;
+          const px = x + Math.cos(a) * s.r * 0.42; const py = y + Math.sin(a) * s.r * 0.42;
+          if (currentSea.theme === 'ice') {
+            g.fillStyle = '#2d6a6e'; g.beginPath(); g.moveTo(px, py - 14); g.lineTo(px + 10, py + 8); g.lineTo(px - 10, py + 8); g.closePath(); g.fill();
+            circle(px, py - 11, 3, '#fff');
+          } else if (currentSea.theme === 'rock' || currentSea.theme === 'storm') {
+            circle(px, py, 9, '#5e6b73'); circle(px - 3, py - 3, 5, '#83929c');
+          } else if (currentSea.theme === 'shadow') {
+            g.fillStyle = '#6a5d8a'; g.fillRect(px - 6, py - 9, 5, 16); g.fillRect(px + 2, py - 5, 5, 12);
+          } else {
+            for (let l = 0; l < 5; l++) {
+              g.fillStyle = '#2f7a3b'; g.beginPath(); g.ellipse(px + Math.cos(l * 1.26) * 10, py + Math.sin(l * 1.26) * 10, 12, 5, l * 1.26, 0, Math.PI * 2); g.fill();
+            }
+            circle(px, py, 4, '#7a5230');
+          }
+        }
+        if (!Object.prototype.hasOwnProperty.call(save.got, s.key)) {
+          const bob = Math.sin(time * 4 + s.i) * 3;
+          circle(x - 14, y + 12, 6, 'rgba(255, 130, 40, 0.85)');
+          circle(x - 14, y + 10 + Math.sin(time * 12) * 1.5, 3.5, '#ffd54a');
+          circle(x, y + bob, 19, '#fff3b0');
+          text(PASSENGERS[s.kind][0], x, y + bob + 1, 23);
+        }
+      }
+
+      function drawSeaPort() {
+        if (!save.portPos) return;
+        const px = save.portPos.x - save.x; const py = save.portPos.y - save.y;
+        const visLimit = (Math.max(W, H) / 2) / cameraZoom + 220;
+        if (Math.abs(px) > visLimit || Math.abs(py) > visLimit) return;
+        g.save(); g.translate(px, py);
+        const pulse = 76 + Math.sin(time * 3) * 5;
+        g.strokeStyle = save.bossDefeated ? 'rgba(125, 255, 155, 0.9)' : save.aboard.length > 0 ? 'rgba(255, 213, 74, 0.85)' : 'rgba(94, 224, 230, 0.5)';
+        g.lineWidth = 3.5; g.setLineDash([8, 6]); g.beginPath(); g.arc(0, 0, pulse, 0, Math.PI * 2); g.stroke(); g.setLineDash([]);
+        circle(0, -14, 54, '#3fa9bf'); circle(0, -14, 42, '#e3c57b');
+        g.fillStyle = '#8a5530'; g.fillRect(-15, 10, 30, 46);
+        g.fillStyle = '#b07443'; for (let y = 14; y < 52; y += 8) g.fillRect(-15, y, 30, 4);
+        g.fillStyle = '#f2e8cf'; g.fillRect(-32, -24, 18, 14);
+        g.fillStyle = '#bc4749'; g.beginPath(); g.moveTo(-34, -24); g.lineTo(-23, -33); g.lineTo(-12, -24); g.closePath(); g.fill();
+        g.fillStyle = '#fff'; g.fillRect(6, -46, 16, 30);
+        g.fillStyle = '#d93829'; g.fillRect(6, -38, 16, 8); g.fillRect(6, -24, 16, 6);
+        circle(14, -50, 7, '#ffd54a');
+        const beamAng = time * 1.4;
+        g.fillStyle = 'rgba(255, 245, 160, 0.22)'; g.beginPath(); g.moveTo(14, -50);
+        g.lineTo(14 + Math.cos(beamAng - 0.22) * 110, -50 + Math.sin(beamAng - 0.22) * 110);
+        g.lineTo(14 + Math.cos(beamAng + 0.22) * 110, -50 + Math.sin(beamAng + 0.22) * 110); g.closePath(); g.fill();
+        const label = save.bossDefeated ? (save.level >= LAST ? '🏆 ПОРТ ПЕРЕМОГИ!' : '🏞 ВХІД У РІЧКУ') : (save.aboard.length > 0 ? '⚓ ПОРТ (ВИСАДКА ТА ВЕРФ)' : '⚓ ПОРТ');
+        text(label, 0, 72, 13.5, save.bossDefeated ? '#7dff9b' : '#ffd54a'); g.restore();
+      }
+
+      function drawBoss() {
+        if (!boss) return;
+        const bx = boss.x - save.x; const by = boss.y - save.y;
+        const visLimit = (Math.max(W, H) / 2) / cameraZoom + 220;
+        if (Math.abs(bx) > visLimit || Math.abs(by) > visLimit) return;
+        g.save(); g.translate(bx, by); circle(0, 0, 62 + Math.sin(time * 5) * 4, 'rgba(255, 70, 70, 0.2)');
+        if (boss.type === 'kraken') {
+          for (let i = 0; i < 8; i++) {
+            const a = (i / 8) * Math.PI * 2 + time * 1.4; const wave = Math.sin(time * 6 + i) * 10;
+            g.strokeStyle = boss.flashT > 0 ? '#ffd54a' : '#7b2cbf'; g.lineWidth = 8; g.lineCap = 'round';
+            g.beginPath(); g.moveTo(Math.cos(a) * 18, Math.sin(a) * 18); g.quadraticCurveTo(Math.cos(a + 0.3) * 44, Math.sin(a + 0.3) * 44 + wave, Math.cos(a) * 62, Math.sin(a) * 62); g.stroke();
+          }
+          circle(0, 0, 32, boss.flashT > 0 ? '#fff' : '#5a189a');
+          circle(-10, -6, 6, '#ffd54a'); circle(10, -6, 6, '#ffd54a'); circle(-10, -6, 2.5, '#111'); circle(10, -6, 2.5, '#111');
+        } else if (boss.type === 'leviathan') {
+          g.rotate(boss.angle); g.fillStyle = boss.flashT > 0 ? '#fff' : '#4cc9f0';
+          g.beginPath(); g.ellipse(0, 0, 52, 24, 0, 0, Math.PI * 2); g.fill();
+          g.fillStyle = '#caf0f8'; g.beginPath(); g.moveTo(15, -24); g.lineTo(0, -42); g.lineTo(-15, -24); g.moveTo(15, 24); g.lineTo(0, 42); g.lineTo(-15, 24); g.fill();
+          circle(28, -8, 4, '#ffd54a'); circle(28, 8, 4, '#ffd54a');
+        } else {
+          g.rotate(boss.angle);
+          const hullCol = boss.flashT > 0 ? '#ffd54a' : (boss.type === 'dreadnought' ? '#2b193d' : (boss.type === 'galleon' ? '#1d3557' : '#2b2022'));
+          g.fillStyle = hullCol; g.beginPath(); g.moveTo(56, 0); g.quadraticCurveTo(18, -36, -46, -24); g.lineTo(-46, 24); g.quadraticCurveTo(18, 36, 56, 0); g.fill();
+          g.fillStyle = boss.type === 'dreadnought' ? '#9d4edd' : '#e63946'; g.fillRect(-10, -34, 14, 68);
+          g.rotate(-boss.angle); text('☠', 0, 0, 26);
+        }
+        g.restore();
+        const barW = 84; const pct = Math.max(0, boss.hp / boss.maxHp);
+        g.fillStyle = 'rgba(6, 30, 48, 0.85)'; g.fillRect(bx - barW / 2, by - 58, barW, 10);
+        g.fillStyle = '#ff5a5a'; g.fillRect(bx - barW / 2 + 1.5, by - 56.5, (barW - 3) * pct, 7);
+      }
+
+      function drawDangers() {
+        const sx = (o) => o.x - save.x; const sy = (o) => o.y - save.y; const currentSea = sea();
+        for (const p of pools()) {
+          g.save(); g.translate(sx(p), sy(p)); g.rotate(time * 2.5);
+          circle(0, 0, p.r, 'rgba(8, 50, 80, 0.35)'); g.strokeStyle = 'rgba(220, 245, 255, 0.6)'; g.lineWidth = 4;
+          for (let n = 0; n < 4; n++) { g.beginPath(); g.arc(0, 0, p.r * (0.25 + n * 0.22), n * 1.7, n * 1.7 + 3.6); g.stroke(); }
+          circle(0, 0, 16, '#062c47'); g.restore();
+        }
+        for (const o of junk) {
+          g.save(); g.translate(sx(o), sy(o)); g.rotate(o.a + Math.sin(time + o.a) * 0.4);
+          if (currentSea.theme === 'ice') { g.fillStyle = '#d9f3ff'; g.fillRect(-16, -11, 32, 22); g.fillStyle = '#a4dcf5'; g.fillRect(-10, -6, 20, 12); }
+          else { g.fillStyle = '#b07c45'; g.fillRect(-18, -9, 36, 7); g.fillStyle = '#8f6235'; g.fillRect(-12, 2, 30, 7); }
+          g.restore();
+        }
+        for (const f of foes) {
+          g.save(); g.translate(sx(f), sy(f)); g.rotate(f.a);
+          if (f.pirate) {
+            g.fillStyle = '#2b2022'; g.beginPath(); g.moveTo(34, 0); g.quadraticCurveTo(10, -22, -28, -15); g.lineTo(-28, 15); g.quadraticCurveTo(10, 22, 34, 0); g.fill();
+            g.fillStyle = '#3d3033'; g.fillRect(-4, -24, 10, 48); g.rotate(-f.a); text('☠', 0, 0, 20);
+          } else {
+            g.fillStyle = '#8b9aa6'; g.beginPath(); g.ellipse(0, 0, 24, 9, 0, 0, Math.PI * 2); g.fill();
+            g.beginPath(); g.moveTo(-18, 0); g.lineTo(-34, -12 + Math.sin(time * 10) * 4); g.lineTo(-34, 12 + Math.sin(time * 10) * 4); g.fill();
+            g.fillStyle = '#56646f'; g.beginPath(); g.moveTo(8, 0); g.lineTo(-8, -18); g.lineTo(-6, 0); g.lineTo(-8, 18); g.fill();
+            circle(16, -4, 2, '#000');
+          }
+          g.restore();
+        }
+        for (const b of balls) circle(sx(b), sy(b), 6.5, b.ice ? '#72efdd' : b.fire ? '#ff6b35' : '#111');
+        for (const sp of splashes) {
+          const p = sp.t / sp.maxT; g.save(); g.translate(sx(sp), sy(sp));
+          if (sp.type === 'hit') circle(0, 0, 26 * (1 - p), 'rgba(255, 190, 60, ' + 0.75 * (1 - p) + ')');
+          else if (sp.type === 'blast') { g.strokeStyle = 'rgba(255, 220, 130, ' + 0.85 * (1 - p) + ')'; g.lineWidth = 3; g.beginPath(); g.arc(0, 0, 22 + p * 26, 0, Math.PI * 2); g.stroke(); }
+          else { g.strokeStyle = 'rgba(225, 248, 255, ' + 0.85 * (1 - p) + ')'; g.lineWidth = 2.5; g.beginPath(); g.arc(0, 0, 4 + p * 22, 0, Math.PI * 2); g.stroke(); }
+          g.restore();
+        }
+        for (const s of playerShots) { const px = sx(s); const py = sy(s); circle(px, py + 4, 4, 'rgba(0, 0, 0, 0.25)'); circle(px, py - (s.z || 0), 5 + (s.z || 0) * 0.08, '#1e242b'); }
+        for (const bs of bowShots) { const bx = sx(bs); const by = sy(bs); circle(bx, by, 6, '#ffd54a'); circle(bx, by, 3.5, '#1e242b'); }
+        for (const b of bolts) {
+          const x = sx(b); const y = sy(b);
+          if (b.t < 1) { g.strokeStyle = '#ff5a5a'; g.lineWidth = 3; g.beginPath(); g.arc(x, y, 50, 0, Math.PI * 2); g.stroke(); circle(x, y, 50 * b.t, 'rgba(255, 70, 70, 0.3)'); }
+          else { g.strokeStyle = '#fff7a8'; g.lineWidth = 5; g.beginPath(); g.moveTo(x + 30, -H / 2); g.lineTo(x - 14, y * 0.5); g.lineTo(x + 12, y * 0.6); g.lineTo(x, y); g.stroke(); circle(x, y, 50, 'rgba(255, 250, 180, 0.6)'); }
+        }
+      }
+
+      function drawRiverShotsAndSplashes() {
+        const sx = (o) => o.x - save.x;
+        const sy = (o) => o.y - save.y;
+
+        for (const sp of splashes) {
+          const p = sp.t / sp.maxT;
+          g.save();
+          g.translate(sx(sp), sy(sp));
+          if (sp.type === 'hit') {
+            circle(0, 0, 28 * (1 - p), 'rgba(255, 190, 60, ' + 0.85 * (1 - p) + ')');
+          } else if (sp.type === 'blast') {
+            g.strokeStyle = 'rgba(255, 224, 120, ' + 0.95 * (1 - p) + ')';
+            g.lineWidth = 4;
+            g.beginPath();
+            g.arc(0, 0, 18 + p * 30, 0, Math.PI * 2);
+            g.stroke();
+            circle(0, 0, 12 * (1 - p), 'rgba(255, 245, 190, ' + 0.75 * (1 - p) + ')');
+          } else {
+            g.strokeStyle = 'rgba(225, 248, 255, ' + 0.9 * (1 - p) + ')';
+            g.lineWidth = 3;
+            g.beginPath();
+            g.arc(0, 0, 6 + p * 26, 0, Math.PI * 2);
+            g.stroke();
+          }
+          g.restore();
+        }
+
+        for (const s of playerShots) {
+          const px = sx(s);
+          const py = sy(s);
+          circle(px, py + 4, 5, 'rgba(0, 0, 0, 0.3)');
+          circle(px, py - (s.z || 0), 6.5 + (s.z || 0) * 0.08, '#1e242b');
+        }
+
+        for (const bs of bowShots) {
+          const bx = sx(bs);
+          const by = sy(bs);
+          g.strokeStyle = 'rgba(255, 213, 74, 0.82)';
+          g.lineWidth = 5;
+          g.lineCap = 'round';
+          g.beginPath();
+          g.moveTo(bx, by);
+          g.lineTo(bx - bs.vx * 0.055, by - bs.vy * 0.055);
+          g.stroke();
+          circle(bx, by, 8.5, '#ffd54a');
+          circle(bx, by, 4.5, '#1e242b');
+        }
+      }
+
+      function drawFireBtn() {
+        const fb = fireBtn(); const readyFire = shotCd <= 0; const maxCd = bombCooldownMax(); const progress = readyFire ? 1 : 1 - shotCd / maxCd;
+        const highlightSeaCombat = save.mode === 'sea' && readyFire && (Boolean(boss) || foes.some((f) => Math.hypot(f.x - save.x, f.y - save.y) < 260));
+        g.save();
+        if (highlightSeaCombat) { g.beginPath(); g.arc(fb.cx, fb.cy, fb.r + 5 + Math.sin(time * 8) * 2, 0, Math.PI * 2); g.strokeStyle = 'rgba(255, 213, 74, 0.75)'; g.lineWidth = 2.5; g.stroke(); }
+        g.beginPath(); g.arc(fb.cx, fb.cy, fb.r, 0, Math.PI * 2); g.fillStyle = readyFire ? 'rgba(185, 48, 38, 0.88)' : 'rgba(6, 30, 48, 0.72)'; g.fill();
+        g.lineWidth = 3.5; g.strokeStyle = 'rgba(255, 255, 255, 0.2)'; g.stroke();
+        g.beginPath(); g.arc(fb.cx, fb.cy, fb.r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress); g.strokeStyle = readyFire ? '#ffd54a' : '#5ee0e6'; g.stroke();
+        text('💣', fb.cx, fb.cy - 2, Math.round(fb.r * 0.75));
+        if (!readyFire) text(shotCd.toFixed(1), fb.cx, fb.cy + fb.r * 0.52, 10, '#fff');
+        g.restore();
+      }
+
+      function drawBowBtn() {
+        const nb = bowBtn(); const readyBow = bowCd <= 0; const maxCd = bowCooldownMax(); const progress = readyBow ? 1 : 1 - bowCd / maxCd;
+        const highlightDam = save.mode === 'river' && readyBow && riverDams.some((d) => !d.broken && Math.hypot(d.x - save.x, d.y - save.y) < 340);
+        g.save();
+        if (highlightDam) { g.beginPath(); g.arc(nb.cx, nb.cy, nb.r + 5 + Math.sin(time * 8) * 2, 0, Math.PI * 2); g.strokeStyle = 'rgba(255, 213, 74, 0.85)'; g.lineWidth = 2.5; g.stroke(); }
+        g.beginPath(); g.arc(nb.cx, nb.cy, nb.r, 0, Math.PI * 2); g.fillStyle = readyBow ? 'rgba(204, 122, 24, 0.9)' : 'rgba(6, 30, 48, 0.72)'; g.fill();
+        g.lineWidth = 3.5; g.strokeStyle = 'rgba(255, 255, 255, 0.2)'; g.stroke();
+        g.beginPath(); g.arc(nb.cx, nb.cy, nb.r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress); g.strokeStyle = readyBow ? '#fff3b0' : '#5ee0e6'; g.stroke();
+        text('🎯', nb.cx, nb.cy - 2, Math.round(nb.r * 0.72)); text('Ніс', nb.cx, nb.cy + nb.r * 0.54, 10, '#fff'); g.restore();
+      }
+
+      function drawEscapeBtn() {
+        if (!trappedPool || save.mode !== 'sea') return;
+        const eb = escapeBtn(); const pct = Math.max(0, Math.min(1, escapeProgress / 100)); const pulseScale = 1 + Math.sin(time * 14) * 0.05 + escapePulse * 0.14;
+        g.save(); g.translate(eb.cx, eb.cy); g.scale(pulseScale, pulseScale);
+        g.beginPath(); g.arc(0, 0, eb.r, 0, Math.PI * 2); g.fillStyle = 'rgba(12, 85, 115, 0.95)'; g.fill();
+        g.lineWidth = 3.5; g.strokeStyle = 'rgba(255, 255, 255, 0.22)'; g.stroke();
+        g.beginPath(); g.arc(0, 0, eb.r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct); g.strokeStyle = pct > 0.65 ? '#7dff9b' : '#ffd54a'; g.lineWidth = 4.5; g.stroke();
+        for (const dir of [-1, 1]) {
+          g.save(); g.rotate(dir * 0.58); g.fillStyle = '#d49a55'; g.fillRect(-1.8, -eb.r * 0.55, 3.6, eb.r * 1.1);
+          g.fillStyle = '#f5c77e'; g.beginPath(); g.ellipse(0, -eb.r * 0.44, 4.2, 7.5, 0, 0, Math.PI * 2); g.fill(); g.restore();
+        }
+        g.restore(); text('Веслуй!', eb.cx, eb.cy + eb.r + 10, 11, '#ffd54a');
+      }
+
+      function drawWheel() {
+        if (controlMode !== 'wheel') return;
+        const wg = wheelGeom(); const r = wg.r;
+        g.save(); g.translate(wg.cx, wg.cy);
+        g.beginPath(); g.arc(0, 0, r + 10, -Math.PI * 0.85, -Math.PI * 0.15); g.strokeStyle = 'rgba(255, 255, 255, 0.28)'; g.lineWidth = 4; g.stroke();
+        const indAng = -Math.PI / 2 + (wheelAngle / 2.2) * (Math.PI * 0.35);
+        circle(Math.cos(indAng) * (r + 10), Math.sin(indAng) * (r + 10), 5, '#ffd54a');
+        g.rotate(wheelAngle);
+        for (let i = 0; i < 8; i++) {
+          const a = (i * Math.PI) / 4; g.save(); g.rotate(a); g.fillStyle = '#8a5228'; g.fillRect(-3.5, -r - 12, 7, (r + 12) * 2);
+          g.fillStyle = '#c48347'; g.beginPath(); g.arc(0, -r - 12, 5.5, 0, Math.PI * 2); g.fill(); g.restore();
+        }
+        g.beginPath(); g.arc(0, 0, r * 0.78, 0, Math.PI * 2); g.lineWidth = Math.max(8, r * 0.15); g.strokeStyle = '#6b3c1b'; g.stroke();
+        g.beginPath(); g.arc(0, 0, r * 0.78, 0, Math.PI * 2); g.lineWidth = Math.max(4, r * 0.08); g.strokeStyle = '#a86938'; g.stroke();
+        for (let i = 0; i < 8; i++) { const a = (i * Math.PI) / 4; circle(Math.cos(a) * r * 0.78, Math.sin(a) * r * 0.78, 3, '#ffd54a'); }
+        circle(0, 0, r * 0.24, '#593014'); circle(0, 0, r * 0.13, '#ffd54a'); g.restore();
+      }
+
+      function drawPortOfferModal() {
+        if (!portOfferModal) return;
+        const mb = getPortModalButtons();
+        g.fillStyle = 'rgba(4, 22, 36, 0.76)'; g.fillRect(0, 0, W, H);
+        g.fillStyle = 'rgba(6, 30, 48, 0.97)'; g.fillRect(mb.x, mb.y, mb.w, mb.h);
+        g.strokeStyle = '#ffd54a'; g.lineWidth = 3.5; g.strokeRect(mb.x, mb.y, mb.w, mb.h);
+
+        text('⚓ Портова верф', W / 2, mb.y + 30, 22, '#ffd54a', 'center', mb.w - 24);
+        text('Висаджено пасажирів: +' + portOfferModal.gained + ' 💰  (Баланс: ' + save.coins + ')', W / 2, mb.y + 62, 14, '#5ee0e6', 'center', mb.w - 24);
+        text('Розмір корабля: ' + (cabinLevel() + 1) + ' • Місць у каюті: ' + cabinCapacity(), W / 2, mb.y + 86, 13.5, '#fff', 'center', mb.w - 24);
+
+        const uCabin = UPGRADES[0]; const curCabin = save.upg.cabin || 0; const maxCabin = curCabin >= uCabin.max;
+        const costCabin = upgradeCost(uCabin); const canCabin = !maxCabin && save.coins >= costCabin;
+        g.fillStyle = canCabin ? '#ffd54a' : 'rgba(255, 255, 255, 0.14)'; g.fillRect(mb.btn1.x, mb.btn1.y, mb.btn1.w, mb.btn1.h);
+        text(maxCabin ? '🚢 Корабель максимального розміру!' : '🚢 Збільшити корабель (+1 місце) • 💰 ' + costCabin, W / 2, mb.btn1.y + mb.btn1.h / 2, 14, canCabin ? '#061e30' : '#9ec9db', 'center', mb.btn1.w - 16);
+
+        const uAlt = UPGRADES[portOfferModal.altIdx]; const curAlt = save.upg[uAlt.key] || 0; const maxAlt = curAlt >= uAlt.max;
+        const costAlt = upgradeCost(uAlt); const canAlt = !maxAlt && save.coins >= costAlt;
+        g.fillStyle = canAlt ? 'rgba(34, 128, 158, 0.92)' : 'rgba(255, 255, 255, 0.12)'; g.fillRect(mb.btn2.x, mb.btn2.y, mb.btn2.w, mb.btn2.h);
+        g.strokeStyle = canAlt ? '#5ee0e6' : 'rgba(255, 255, 255, 0.2)'; g.lineWidth = 2; g.strokeRect(mb.btn2.x, mb.btn2.y, mb.btn2.w, mb.btn2.h);
+        text(maxAlt ? uAlt.icon + ' Максимум' : uAlt.icon + ' ' + uAlt.name + ' • 💰 ' + costAlt, W / 2, mb.btn2.y + mb.btn2.h / 2, 13, canAlt ? '#fff' : '#9ec9db', 'center', mb.btn2.w - 16);
+
+        g.fillStyle = 'rgba(255, 255, 255, 0.1)'; g.fillRect(mb.btnClose.x, mb.btnClose.y, mb.btnClose.w, mb.btnClose.h);
+        text(portOfferModal.spawnBossAfter ? '⚔ Фаза 2: Вийти на бій із Вартовим!' : '⛵ Продовжити плавання', W / 2, mb.btnClose.y + mb.btnClose.h / 2, 14, portOfferModal.spawnBossAfter ? '#ff8a8a' : '#5ee0e6', 'center', mb.btnClose.w - 16);
+      }
+
+      function confetti(t) {
+        const col = ['#ffd54a', '#5ee0e6', '#ff6b6b', '#8be08b', '#fff'];
+        for (let n = 0; n < 80; n++) {
+          const x = rnd(n, 1, 40) * W + Math.sin(t * 3 + n) * 14;
+          const y = (rnd(n, 2, 41) * H + t * (90 + rnd(n, 3, 42) * 120)) % H;
+          g.save(); g.translate(x, y); g.rotate(t * 4 + n); g.fillStyle = col[n % 5]; g.fillRect(-4, -6, 8, 12); g.restore();
+        }
+      }
+
+      function drawPopup() {
+        confetti(popup.t);
+        const w = Math.min(W - 32, 370); const h = 304; const x = (W - w) / 2; const y = (H - h) / 2;
+        g.fillStyle = 'rgba(6, 30, 48, 0.96)'; g.fillRect(x, y, w, h);
+        g.strokeStyle = '#ffd54a'; g.lineWidth = 4; g.strokeRect(x, y, w, h);
+        text(popup.title || '🧭 Відкрито нове море!', W / 2, y + 38, 21, '#5ee0e6', 'center', w - 24);
+        text(popup.mainName || '', W / 2, y + 82, 26, '#ffd54a', 'center', w - 24);
+        text(popup.sub || '', W / 2, y + 116, 15, '#fff', 'center', w - 24);
+        popup.lines.forEach((l, n) => text(l, W / 2, y + 154 + n * 28, 14, '#e2f1f8', 'center', w - 24));
+        if (popup.t > 1) text('Натисни, щоб пливти далі', W / 2, y + h - 26, 17, '#5ee0e6', 'center', w - 24);
+      }
+
+      function drawOver() {
+        g.fillStyle = 'rgba(6, 30, 48, 0.95)'; g.fillRect(0, 0, W, H);
+        const y = Math.max(46, H / 2 - 220);
+        text(save.over.win ? '🏆 Перемога!' : 'Корабель затонув', W / 2, y, 30, '#ffd54a');
+        text('Рахунок: ' + save.score, W / 2, y + 48, 24);
+        text('Звання: ' + rank(save.score), W / 2, y + 84, 19, '#5ee0e6');
+        text('Досягнуто: ' + sea().name + ' (' + save.level + '/' + LAST + ')', W / 2, y + 116, 17);
+        text('Найкращі плавання', W / 2, y + 168, 19, '#ffd54a');
+        let mark = true;
+        records.forEach((n, i) => {
+          const me = mark && n === save.score; if (me) mark = false;
+          text((i + 1) + '.  ' + n + '  ' + rank(n), W / 2, y + 202 + i * 28, 17, me ? '#5ee0e6' : '#fff');
+        });
+        text('Натисни, щоб пливти знову', W / 2, H - 38, 18, '#5ee0e6');
+      }
+
+      function drawRiverWorld() {
+        if (!riverData) buildRiver(save.riverStage);
+        const rTheme = riverTheme();
+        const sx = (wx) => wx - save.x; const sy = (wy) => wy - save.y;
+        const viewPad = (Math.max(W, H) * 0.85) / cameraZoom;
+        g.fillStyle = rTheme.land; g.fillRect(-W / cameraZoom, -H / cameraZoom, (W * 2) / cameraZoom, (H * 2) / cameraZoom);
+
+        for (const d of riverDecor) {
+          const dx = sx(d.x); const dy = sy(d.y);
+          if (Math.abs(dx) > viewPad || Math.abs(dy) > viewPad) continue;
+          if (rTheme.tree === 'palm') { circle(dx, dy, d.size * 0.9, '#357539'); circle(dx - 3, dy - 3, d.size * 0.5, '#58a85c'); }
+          else if (rTheme.tree === 'autumn') { circle(dx, dy, d.size * 0.95, d.seed > 0.5 ? '#c77d28' : '#a85427'); circle(dx - 2, dy - 2, d.size * 0.5, '#e39e3b'); }
+          else if (rTheme.tree === 'ice') { g.fillStyle = '#296356'; g.beginPath(); g.moveTo(dx, dy - d.size); g.lineTo(dx + d.size * 0.7, dy + d.size * 0.6); g.lineTo(dx - d.size * 0.7, dy + d.size * 0.6); g.closePath(); g.fill(); circle(dx, dy - d.size * 0.7, 3, '#fff'); }
+          else { circle(dx, dy, d.size * 0.85, '#525e73'); circle(dx - 2, dy - 2, d.size * 0.45, '#728099'); }
+        }
+
+        const visSegs = riverData.segs.filter((s) => Math.max(s.ay, s.by) + 250 >= save.y - viewPad && Math.min(s.ay, s.by) - 250 <= save.y + viewPad);
+        g.lineCap = 'round'; g.lineJoin = 'round';
+        g.strokeStyle = rTheme.beach; for (const s of visSegs) { g.lineWidth = (s.r + 22) * 2; g.beginPath(); g.moveTo(sx(s.ax), sy(s.ay)); g.lineTo(sx(s.bx), sy(s.by)); g.stroke(); }
+        g.strokeStyle = rTheme.shallows; for (const s of visSegs) { g.lineWidth = (s.r + 7) * 2; g.beginPath(); g.moveTo(sx(s.ax), sy(s.ay)); g.lineTo(sx(s.bx), sy(s.by)); g.stroke(); }
+        g.strokeStyle = rTheme.water; for (const s of visSegs) { g.lineWidth = s.r * 2; g.beginPath(); g.moveTo(sx(s.ax), sy(s.ay)); g.lineTo(sx(s.bx), sy(s.by)); g.stroke(); }
+
+        for (const w of wake) circle(sx(w.x), sy(w.y), 3 + w.t * 9, 'rgba(255, 255, 255, ' + 0.3 * (1 - w.t / 1.2) + ')');
+        for (const b of riverBonus) {
+          if (b.taken) continue; const bx = sx(b.x); const by = sy(b.y);
+          if (Math.abs(bx) > viewPad || Math.abs(by) > viewPad) continue;
+          const bob = Math.sin(time * 3.5 + b.phase) * 4;
+          circle(bx, by + bob, 18, 'rgba(255, 243, 176, 0.92)');
+          const icon = b.kind === 'chest' ? '🎁' : (b.kind === 'heal' ? '❤️' : (b.kind === 'gem' ? '💎' : '🪵'));
+          text(icon, bx, by + bob + 1, 22);
+        }
+
+        const fx = sx(riverData.finish.x); const fy = sy(riverData.finish.y);
+        if (Math.abs(fy) < viewPad + 120) {
+          g.save(); g.strokeStyle = 'rgba(255, 213, 74, 0.85)'; g.lineWidth = 4; g.setLineDash([10, 8]);
+          g.beginPath(); g.moveTo(fx - 110, fy); g.lineTo(fx + 110, fy); g.stroke(); g.setLineDash([]);
+          circle(fx - 110, fy, 13, '#ffd54a'); circle(fx + 110, fy, 13, '#ffd54a');
+          text('⚓ ПОРТ-ШЛЮЗ (ВИХІД У МОРЕ)', fx, fy - 24, 15, '#ffd54a'); g.restore();
+        }
+
+        for (const dam of riverDams) {
+          const dx = sx(dam.x); const dy = sy(dam.y);
+          if (Math.abs(dx) > viewPad || Math.abs(dy) > viewPad) continue;
+          g.save(); g.translate(dx, dy); g.rotate(dam.ang);
+          if (dam.broken) { g.fillStyle = '#755130'; g.fillRect(-14, -dam.r, 28, 26); g.fillRect(-14, dam.r - 26, 28, 26); }
+          else {
+            g.fillStyle = dam.hitFlash > 0 ? '#ffd54a' : '#6e4928'; g.fillRect(-18, -dam.r + 4, 36, (dam.r - 4) * 2);
+            g.fillStyle = '#8f9aa3'; for (let off = -dam.r + 18; off <= dam.r - 18; off += 26) { circle(0, off, 11, '#7a8691'); circle(-3, off - 3, 5, '#a9b5bf'); }
+            g.rotate(-dam.ang); g.fillStyle = 'rgba(6, 30, 48, 0.84)'; g.fillRect(-30, -32, 60, 18); text('🧱 ' + dam.hp + '/' + dam.maxHp, 0, -23, 12, '#ffd54a');
+          }
+          g.restore();
+        }
+      }
+
+      function draw() {
+        if (screenState === 'menu') { drawStartMenu(); return; }
+        const isRiver = save.mode === 'river';
+
+        g.save(); g.translate(W / 2, H / 2); g.scale(cameraZoom, cameraZoom);
+
+        if (isRiver) {
+          drawRiverWorld();
+        } else {
+          const currentSea = sea();
+          g.fillStyle = currentSea.water; g.fillRect(-W / cameraZoom, -H / cameraZoom, (W * 2) / cameraZoom, (H * 2) / cameraZoom);
+          g.strokeStyle = 'rgba(255, 255, 255, 0.16)'; g.lineWidth = 2;
+          const halfW = W / (2 * cameraZoom) + 90; const halfH = H / (2 * cameraZoom) + 70;
+          const startX = -((save.x % 90) + 90) % 90 - Math.ceil(halfW / 90) * 90;
+          const startY = -((save.y % 70) + 70) % 70 - Math.ceil(halfH / 70) * 70;
+          for (let x = startX; x < halfW; x += 90) {
+            for (let y = startY; y < halfH; y += 70) {
+              g.beginPath(); g.arc(x + Math.sin(time + (y + save.y) / 90) * 8, y, 12, 0.3, 2.8); g.stroke();
+            }
+          }
+          for (const w of wake) circle(w.x - save.x, w.y - save.y, 3 + w.t * 9, 'rgba(255, 255, 255, ' + 0.3 * (1 - w.t / 1.2) + ')');
+          const near = around(3); near.forEach(drawIsland); drawSeaPort(); drawBoss(); drawDangers();
+        }
+
+        const sc = shipVisualScale();
+        if (safe > 0 && Math.floor(time * 8) % 2) g.globalAlpha = 0.4;
+        drawShipMesh(angle, sc, save.aboard.length);
+        g.globalAlpha = 1;
+
+        if (isRiver) {
+          drawRiverShotsAndSplashes();
+        }
+
+        g.restore();
+
+        if (!isRiver && storm > 0) {
+          g.fillStyle = 'rgba(10, 15, 35, 0.36)'; g.fillRect(0, 0, W, H);
+          g.strokeStyle = 'rgba(200, 220, 255, 0.45)'; g.lineWidth = 1.5; g.beginPath();
+          for (let n = 0; n < 80; n++) {
+            const x = (rnd(n, 1, 30) * W + time * 120) % W; const y = (rnd(n, 2, 31) * H + time * 700) % H;
+            g.moveTo(x, y); g.lineTo(x + 3, y + 16);
+          }
+          g.stroke();
+        }
+
+        if (!isRiver && trappedPool && !shipyardOpen && !portOfferModal && !save.over) {
+          g.fillStyle = 'rgba(4, 24, 42, 0.24)'; g.fillRect(0, 0, W, H);
+        }
+
+        if (isRiver && riverData) {
+          let targetPt = riverData.finish;
+          for (let i = 0; i < riverData.mainPts.length; i++) {
+            if (riverData.mainPts[i].y < save.y - 240) { targetPt = riverData.mainPts[i]; break; }
+          }
+          const a = Math.atan2(targetPt.y - save.y, targetPt.x - save.x);
+          g.save(); g.translate(W / 2 + Math.cos(a) * 68, H / 2 + Math.sin(a) * 68); g.rotate(a);
+          g.fillStyle = '#ffd54a'; g.beginPath(); g.moveTo(14, 0); g.lineTo(-8, -10); g.lineTo(-8, 10); g.fill(); g.restore();
+        } else {
+          const phase = currentSeaPhase();
+          if (phase === 2 && boss) {
+            const bd = Math.hypot(boss.x - save.x, boss.y - save.y);
+            if (bd > 120) {
+              const a = Math.atan2(boss.y - save.y, boss.x - save.x);
+              g.save(); g.translate(W / 2 + Math.cos(a) * 70, H / 2 + Math.sin(a) * 70); g.rotate(a);
+              g.fillStyle = '#ff5a5a'; g.beginPath(); g.moveTo(15, 0); g.lineTo(-8, -10); g.lineTo(-8, 10); g.fill(); g.restore();
+            }
+          } else if (phase === 3 && save.portPos) {
+            const pd = Math.hypot(save.portPos.x - save.x, save.portPos.y - save.y);
+            if (pd > 110) {
+              const a = Math.atan2(save.portPos.y - save.y, save.portPos.x - save.x);
+              g.save(); g.translate(W / 2 + Math.cos(a) * 70, H / 2 + Math.sin(a) * 70); g.rotate(a);
+              g.fillStyle = '#7dff9b'; g.beginPath(); g.moveTo(15, 0); g.lineTo(-8, -10); g.lineTo(-8, 10); g.fill(); g.restore();
+            }
+          } else {
+            const goToPort = save.aboard.length >= cabinCapacity() || save.rescued + save.aboard.length >= needPassengers();
+            if (goToPort && save.portPos) {
+              const pd = Math.hypot(save.portPos.x - save.x, save.portPos.y - save.y);
+              if (pd > 110) {
+                const a = Math.atan2(save.portPos.y - save.y, save.portPos.x - save.x);
+                g.save(); g.translate(W / 2 + Math.cos(a) * 70, H / 2 + Math.sin(a) * 70); g.rotate(a);
+                g.fillStyle = '#5ee0e6'; g.beginPath(); g.moveTo(15, 0); g.lineTo(-8, -10); g.lineTo(-8, 10); g.fill(); g.restore();
+              }
+            } else {
+              const near = around(3); let best = null; let bd = 1e9;
+              for (const s of near) {
+                if (!Object.prototype.hasOwnProperty.call(save.got, s.key)) {
+                  const d = Math.hypot(s.x - save.x, s.y - save.y);
+                  if (d < bd) { bd = d; best = s; }
+                }
+              }
+              if (best && bd > (Math.min(W, H) / 2) / cameraZoom) {
+                const a = Math.atan2(best.y - save.y, best.x - save.x);
+                g.save(); g.translate(W / 2 + Math.cos(a) * 70, H / 2 + Math.sin(a) * 70); g.rotate(a);
+                g.fillStyle = '#ffd54a'; g.beginPath(); g.moveTo(14, 0); g.lineTo(-8, -10); g.lineTo(-8, 10); g.fill(); g.restore();
+              }
+            }
+          }
+        }
+
+        const btns = topHudButtons();
+        const leftMaxW = Math.max(120, btns.leftLimit - 14);
+        const locLabel = isRiver ? '🏞 ' + riverTheme().name : save.level + '/' + LAST + ' • ' + sea().name;
+        g.font = 'bold 13.5px system-ui, -apple-system, sans-serif';
+        const badgeW = Math.min(leftMaxW, Math.max(136, g.measureText(locLabel).width + 18));
+        g.fillStyle = 'rgba(6, 30, 48, 0.58)'; g.fillRect(14, 12, badgeW, 24);
+        text(locLabel, 22, 24, 13, '#5ee0e6', 'left', badgeW - 12);
+
+        if (isRiver) {
+          const pct = Math.round(riverProgress * 100);
+          const rStat = save.mapStats && save.mapStats[save.riverStage];
+          const rDelivered = rStat ? rStat.delivered : save.rescued;
+          text('Шлях ' + pct + '% • Здано: ' + rDelivered + ' • Борт: ' + save.aboard.length, 16, 48, 12.5, '#ffd54a', 'left', leftMaxW);
+        } else {
+          const st = ensureMapStat(save.level);
+          const phase = currentSeaPhase();
+          if (phase === 1) {
+            text('Карта ' + save.level + ': здано ' + st.delivered + '/' + st.target + ' • зібрано ' + st.picked + ' • борт ' + save.aboard.length + '/' + cabinCapacity(), 16, 48, 12.5, '#fff', 'left', leftMaxW);
+          } else if (phase === 2) {
+            text('Фаза 2/3 • Здано ' + st.delivered + '/' + st.target + ' • Бий Вартового!', 16, 48, 12.5, '#ff8a8a', 'left', leftMaxW);
+          } else {
+            text(save.level >= LAST ? 'Фаза 3/3 • Пливи у Порт Перемоги!' : 'Фаза 3/3 • Пливи в Порт до річки!', 16, 48, 12.5, '#7dff9b', 'left', leftMaxW);
+          }
+        }
+
+        text('❤'.repeat(Math.max(0, hp)) + '♡'.repeat(Math.max(0, maxHp() - hp)) + '  💰 ' + save.coins, 16, 72, 16, '#ff6b6b', 'left', leftMaxW);
+
+        if (boss && !shipyardOpen && !portOfferModal && !save.over) {
+          const bw = Math.min(W - 36, 310); const bx = (W - bw) / 2; const by = 92;
+          g.fillStyle = 'rgba(6, 30, 48, 0.85)'; g.fillRect(bx, by, bw, 30);
+          g.strokeStyle = '#ff5a5a'; g.lineWidth = 2; g.strokeRect(bx, by, bw, 30);
+          const pct = Math.max(0, boss.hp / boss.maxHp);
+          g.fillStyle = 'rgba(217, 56, 41, 0.85)'; g.fillRect(bx + 3, by + 17, (bw - 6) * pct, 9);
+          text('⚔ ' + boss.name + ' (' + boss.hp + '/' + boss.maxHp + ')', W / 2, by + 9, 11.5, '#ffd54a', 'center', bw - 10);
+        }
+
+        if (btns.shipyard && !isRiver) {
+          const canAffordAny = UPGRADES.some((u) => (save.upg[u.key] || 0) < u.max && save.coins >= upgradeCost(u));
+          g.fillStyle = canAffordAny ? 'rgba(24, 112, 76, 0.92)' : 'rgba(0, 0, 0, 0.34)';
+          g.fillRect(btns.shipyard.x, btns.shipyard.y, btns.shipyard.w, btns.shipyard.h);
+          if (canAffordAny) { g.strokeStyle = Math.floor(time * 4) % 2 ? '#ffd54a' : '#7dff9b'; g.lineWidth = 2; g.strokeRect(btns.shipyard.x + 1, btns.shipyard.y + 1, btns.shipyard.w - 2, btns.shipyard.h - 2); }
+          text('⚓ Верф', btns.shipyard.x + btns.shipyard.w / 2, btns.shipyard.y + 16, 12, '#ffd54a', 'center', btns.shipyard.w - 6);
+          text(canAffordAny ? 'ПОКРАЩ+' : '💰' + save.coins, btns.shipyard.x + btns.shipyard.w / 2, btns.shipyard.y + 34, 9.5, canAffordAny ? '#7dff9b' : '#fff', 'center', btns.shipyard.w - 6);
+        }
+
+        const zm = ZOOM_MODES[zoomIdx] || ZOOM_MODES[1];
+        g.fillStyle = 'rgba(0, 0, 0, 0.34)'; g.fillRect(btns.zoom.x, btns.zoom.y, btns.zoom.w, btns.zoom.h);
+        text('🔍', btns.zoom.x + btns.zoom.w / 2, btns.zoom.y + 16, 15, '#5ee0e6');
+        text(zm.tag, btns.zoom.x + btns.zoom.w / 2, btns.zoom.y + 34, 9.5, '#fff');
+
+        g.fillStyle = 'rgba(0, 0, 0, 0.34)'; g.fillRect(btns.mode.x, btns.mode.y, btns.mode.w, btns.mode.h);
+        text(controlMode === 'wheel' ? '☸' : '👆', btns.mode.x + btns.mode.w / 2, btns.mode.y + 17, 17, '#5ee0e6');
+        text(controlMode === 'wheel' ? 'Штурвал' : 'Тач', btns.mode.x + btns.mode.w / 2, btns.mode.y + 35, 9, '#fff', 'center', btns.mode.w - 4);
+
+        g.fillStyle = 'rgba(0, 0, 0, 0.34)'; g.fillRect(btns.mute.x, btns.mute.y, btns.mute.w, btns.mute.h);
+        text(musicOn ? '♪' : '✕', btns.mute.x + btns.mute.w / 2, btns.mute.y + btns.mute.h / 2, 20, musicOn ? '#ffd54a' : '#9fb3c2');
+
+        g.fillStyle = 'rgba(0, 0, 0, 0.34)'; g.fillRect(btns.menu.x, btns.menu.y, btns.menu.w, btns.menu.h);
+        text('☰', btns.menu.x + btns.menu.w / 2, btns.menu.y + btns.menu.h / 2, 19, '#fff');
+
+        if (!save.over && !shipyardOpen && !portOfferModal) {
+          drawFireBtn(); drawBowBtn(); if (!isRiver) drawEscapeBtn(); drawWheel();
+        }
+
+        if (msgT > 0 && !shipyardOpen && !portOfferModal && !save.over) {
+          g.font = 'bold 13.5px system-ui, -apple-system, sans-serif';
+          const boxW = Math.min(W - 32, Math.max(170, g.measureText(msg).width + 26));
+          const boxH = 28; const boxX = (W - boxW) / 2; const boxY = boss ? 128 : 96;
+          g.fillStyle = 'rgba(6, 30, 48, 0.84)'; g.fillRect(boxX, boxY, boxW, boxH);
+          g.strokeStyle = 'rgba(255, 213, 74, 0.45)'; g.lineWidth = 1.5; g.strokeRect(boxX, boxY, boxW, boxH);
+          text(msg, W / 2, boxY + boxH / 2, 13.5, '#ffd54a', 'center', boxW - 14);
+        }
+
+        if (portOfferModal) drawPortOfferModal();
+
+        if (shipyardOpen && !isRiver) {
+          g.fillStyle = 'rgba(6, 30, 48, 0.95)'; g.fillRect(0, 0, W, H);
+          const panelW = Math.min(W - 28, 396); const panelX = (W - panelW) / 2; const headerY = Math.max(34, H / 2 - 220);
+          text('⚓ Верф капітана', W / 2, headerY, 25, '#ffd54a');
+          text('Бали: 💰 ' + save.coins + '   •   Місць у каюті: ' + cabinCapacity(), W / 2, headerY + 30, 14, '#5ee0e6');
+          const startY = Math.max(82, H / 2 - 165); const rowH = 50;
+          UPGRADES.forEach((u, i) => {
+            const ry = startY + i * (rowH + 8); const cur = save.upg[u.key] || 0; const isMax = cur >= u.max;
+            const cost = upgradeCost(u); const canBuy = !isMax && save.coins >= cost;
+            g.fillStyle = canBuy ? 'rgba(24, 78, 108, 0.92)' : 'rgba(14, 46, 68, 0.85)'; g.fillRect(panelX, ry, panelW, rowH);
+            g.strokeStyle = canBuy ? '#ffd54a' : 'rgba(255, 255, 255, 0.18)'; g.lineWidth = 2; g.strokeRect(panelX, ry, panelW, rowH);
+            text(u.icon + ' ' + u.name, panelX + 12, ry + 18, 13.5, '#fff', 'left', panelW - 118);
+            text('Рівень: ' + cur + ' / ' + u.max, panelX + 12, ry + 36, 12, '#9ec9db', 'left', panelW - 118);
+            const btnW = 92; const btnX = panelX + panelW - btnW - 10;
+            g.fillStyle = isMax ? 'rgba(94, 224, 230, 0.25)' : (canBuy ? '#ffd54a' : 'rgba(255, 255, 255, 0.12)');
+            g.fillRect(btnX, ry + 9, btnW, rowH - 18);
+            text(isMax ? 'МАКС' : '💰 ' + cost, btnX + btnW / 2, ry + rowH / 2, 13, isMax ? '#5ee0e6' : (canBuy ? '#061e30' : '#8fa9ba'));
+          });
+          text('Натисни на картку для покращення або поза меню — повернутися', W / 2, H - 26, 13, '#5ee0e6');
+        }
+
+        if (popup) drawPopup();
+        if (save.over) {
+          drawOver();
+          if (save.over.win) confetti(performance.now() / 1000);
+        }
+      }
+
+      // =========================================================================
+      // 13. ГОЛОВНИЙ ЦИКЛ ТА ЗАПУСК
+      // =========================================================================
+      function frame(t) {
+        const dt = Math.min(0.05, (t - last) / 1000 || 0);
+        last = t;
+        if (screenState === 'menu') {
+          time += dt;
+        } else if (!cutsceneActive) {
+          if (popup) popup.t += dt;
+          if (!shipyardOpen && !portOfferModal) update(dt);
+        }
+        draw();
+        window.requestAnimationFrame(frame);
+      }
+
+      function boot() {
+        defaults();
+        cameraZoom = targetCameraZoom();
+        hp = typeof save.hp === 'number' ? Math.min(maxHp(), save.hp) : maxHp();
+        if (save.over && !records.length) records = [save.score];
+        if (save.mode === 'river') {
+          buildRiver(save.riverStage);
+        } else if (save.bossSpawned && !save.bossDefeated) {
+          spawnSeaBoss(false);
+        }
+        screenState = 'menu';
+        ready = true;
+        window.requestAnimationFrame(frame);
+      }
+
+      boot();
+    })();
+  </script>
+</body>
+</html>
